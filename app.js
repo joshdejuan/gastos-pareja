@@ -88,6 +88,9 @@ function friendly(e) {
   if (/NotAllowedError|cancel|aborted|timed out/i.test(m)) return "Se canceló la verificación";
   if (/passkey|webauthn/i.test(m) && /disabled|not enabled|not supported|unsupported|feature/i.test(m))
     return "Face ID / huella aún no está activado en Supabase";
+  if (/rate limit|too many|security purposes/i.test(m)) return "Demasiados intentos: espera unos minutos y vuelve a probar";
+  if (/should be different|same_password/i.test(m)) return "La nueva contraseña debe ser distinta de la anterior";
+  if (/weak|at least/i.test(m)) return "Contraseña demasiado débil";
   if (/Failed to fetch|NetworkError/i.test(m)) return "Sin conexión";
   return m;
 }
@@ -106,6 +109,12 @@ const freqLabel = (f, n) => n === 1 ? `Cada ${UNIT[f][0]}` : `Cada ${n} ${UNIT[f
 
 // ---------- arranque y navegación ----------
 sb.auth.onAuthStateChange((evt, session) => {
+  if (evt === "PASSWORD_RECOVERY") {           // llegó desde el enlace de "He olvidado la contraseña"
+    S.user = session?.user ?? null; app.dataset.ready = "1";
+    setTimeout(showReset, 0);
+    return;
+  }
+  if (S.view === "reset") return;
   const uid = session?.user?.id ?? null;
   if (uid === (S.user?.id ?? null) && app.dataset.ready) return;
   app.dataset.ready = "1";
@@ -172,7 +181,31 @@ function showAuth() {
     $("#btn-passkey").hidden = false; $("#passkey-or").hidden = false;
     f.querySelector("button.primary").classList.remove("primary");
   }
+  $("#btn-forgot").addEventListener("click", () => {
+    if (!f.email.value.trim() || !f.email.checkValidity()) { f.email.focus(); return toast("Escribe primero tu email"); }
+    busy(f, async () => {
+      check(await sb.auth.resetPasswordForEmail(f.email.value.trim(), { redirectTo: location.origin + location.pathname }));
+      toast("Si ese email tiene cuenta, te llegará un enlace para cambiar la contraseña");
+    });
+  });
   $("#btn-passkey").addEventListener("click", (e) => busy(e.target.parentElement, async () => check(await sb.auth.signInWithPasskey())));
+}
+
+// ---------- nueva contraseña ----------
+function showReset() {
+  S.view = "reset"; mount("tpl-reset");
+  history.replaceState(null, "", location.pathname);   // quita el token de la barra de direcciones
+  const f = $("#reset-form");
+  f.addEventListener("submit", (e) => {
+    e.preventDefault();
+    if (f.p1.value !== f.p2.value) return toast("Las contraseñas no coinciden");
+    busy(f, async () => {
+      check(await sb.auth.updateUser({ password: f.p1.value }));
+      toast("Contraseña cambiada");
+      S.view = "main";
+      await route();
+    });
+  });
 }
 
 // ---------- crear / unirse ----------

@@ -31,6 +31,21 @@
         <button type="button" id="btn-signup" class="btn">Crear cuenta</button>
       </form>
       <p class="hint">Contraseña de al menos 10 caracteres.</p>
+      <button type="button" id="btn-forgot" class="link">¿Has olvidado la contraseña?</button>
+    </section>
+  </template>
+
+  <!-- ===== Nueva contraseña (desde el enlace del email) ===== -->
+  <template id="tpl-reset">
+    <section class="narrow">
+      <h1 class="brand">Nueva contraseña</h1>
+      <p class="muted">Elige una contraseña nueva para tu cuenta.</p>
+      <form id="reset-form">
+        <label>Nueva contraseña<input type="password" name="p1" required minlength="10" autocomplete="new-password"></label>
+        <label>Repítela<input type="password" name="p2" required minlength="10" autocomplete="new-password"></label>
+        <button class="btn primary">Guardar contraseña</button>
+      </form>
+      <p class="hint">Al menos 10 caracteres.</p>
     </section>
   </template>
 

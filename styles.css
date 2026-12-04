@@ -255,3 +255,5 @@ input[type="search"]::-webkit-search-cancel-button { filter: grayscale(1); }
 .cats input.budget { width: 4.6em; }
 .x { flex: none; width: 28px; height: 28px; border-radius: 50%; border: 0; background: transparent; color: var(--muted); font-size: 1.2rem; line-height: 1; cursor: pointer; }
 .x:hover { color: var(--danger); background: var(--track); }
+
+.narrow #btn-forgot { display: block; margin: 14px auto 0; }
