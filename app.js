@@ -10,7 +10,19 @@ const PALETTE = ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4", "#008300
 const DARK = { "#2a78d6": "#3987e5", "#eb6834": "#d95926", "#1baf7a": "#199e70", "#eda100": "#c98500",
                "#e87ba4": "#d55181", "#008300": "#0ca30c", "#6250d6": "#9085e9", "#e34948": "#e66767" };
 const darkMq = matchMedia("(prefers-color-scheme: dark)");
-const col = (hex) => (darkMq.matches ? DARK[hex?.toLowerCase()] || hex : hex) || "#a8a29e";
+const getTheme = () => { try { return localStorage.getItem("tema") || "auto"; } catch { return "auto"; } };
+const isDark = () => { const t = getTheme(); return t === "dark" || (t !== "light" && darkMq.matches); };
+const col = (hex) => (isDark() ? DARK[hex?.toLowerCase()] || hex : hex) || "#a8a29e";
+function applyTheme(t) {
+  try { t === "auto" ? localStorage.removeItem("tema") : localStorage.setItem("tema", t); } catch {}
+  if (t === "auto") delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = t;
+  // barra de estado del móvil a juego con el tema elegido
+  const light = document.getElementById("tc-light"), dark = document.getElementById("tc-dark");
+  if (light && dark) {
+    const forced = t === "auto" ? null : t === "dark" ? "#252a34" : "#eaeaea";
+    light.content = forced || "#eaeaea"; dark.content = forced || "#252a34";
+  }
+}
 const UNIT = { weekly: ["semana", "semanas"], monthly: ["mes", "meses"], yearly: ["año", "años"] };
 
 const app = document.getElementById("app");
@@ -143,7 +155,8 @@ document.addEventListener("visibilitychange", () => {
     sb.rpc("run_recurring").then(refresh);
   }
 });
-darkMq.addEventListener("change", () => S.view === "main" ? renderAll() : S.view === "settings" && renderCats());
+darkMq.addEventListener("change", () => { if (getTheme() !== "auto") return; S.view === "main" ? renderAll() : S.view === "settings" && renderCats(); });
+applyTheme(getTheme());
 
 // ---------- tiempo real ----------
 let rt = null;
@@ -582,12 +595,13 @@ function showSettings() {
   $("#btn-back").addEventListener("click", () => { S.view = "main"; showMain(); });
   $("#btn-logout").addEventListener("click", () => { S.view = "main"; sb.auth.signOut(); });
   $("#btn-csv").addEventListener("click", exportCsv);
-  app.querySelectorAll(".seg button").forEach((b) => b.addEventListener("click", () => {
+  const catBtns = app.querySelectorAll(".seg button[data-kind]");
+  catBtns.forEach((b) => b.addEventListener("click", () => {
     S.catKind = b.dataset.kind;
-    app.querySelectorAll(".seg button").forEach((x) => x.classList.toggle("on", x === b));
+    catBtns.forEach((x) => x.classList.toggle("on", x === b));
     renderCats();
   }));
-  app.querySelectorAll(".seg button").forEach((x) => x.classList.toggle("on", x.dataset.kind === S.catKind));
+  catBtns.forEach((x) => x.classList.toggle("on", x.dataset.kind === S.catKind));
 
   const add = $("#cat-add");
   add.addEventListener("submit", (e) => {
@@ -606,6 +620,30 @@ function showSettings() {
     check(await sb.from("household_members").update({ display_name: nf.dname.value.trim() }).eq("user_id", S.user.id));
     S.members = check(await sb.from("household_members").select("user_id, display_name")); toast("Nombre guardado"); }); });
   if (S.members.length < 2) $("#s-code").textContent = S.household.invite_code; else $("#s-code-wrap").hidden = true;
+
+  // tema
+  const seg = $("#theme-seg");
+  const markTheme = () => seg.querySelectorAll("button").forEach((b) => { const on = b.dataset.theme === getTheme(); b.classList.toggle("on", on); b.setAttribute("aria-checked", on); b.setAttribute("role", "radio"); });
+  markTheme();
+  seg.addEventListener("click", (e) => { const b = e.target.closest("button"); if (!b) return; applyTheme(b.dataset.theme); markTheme(); renderCats(); });
+
+  // cambiar contraseña: se comprueba la actual antes de cambiarla
+  const pw = $("#pw-form");
+  pw.addEventListener("submit", (e) => {
+    e.preventDefault();
+    if (pw.p1.value !== pw.p2.value) return toast("Las contraseñas nuevas no coinciden");
+    if (pw.p1.value === pw.cur.value) return toast("La nueva contraseña debe ser distinta de la actual");
+    busy(pw, async () => {
+      const { error: e1 } = await sb.auth.signInWithPassword({ email: S.user.email, password: pw.cur.value });
+      if (e1) throw new Error(/Invalid login/i.test(e1.message) ? "La contraseña actual no es correcta" : e1.message);
+      check(await sb.auth.updateUser({ password: pw.p1.value }));
+      pw.reset(); toast("Contraseña cambiada");
+    });
+  });
+  $("#pw-forgot").addEventListener("click", (e) => busy(e.target.parentElement, async () => {
+    check(await sb.auth.resetPasswordForEmail(S.user.email, { redirectTo: location.origin + location.pathname }));
+    toast(`Te hemos enviado un enlace a ${S.user.email}`);
+  }));
 
   $("#pk-add").addEventListener("click", (e) => busy(e.target.parentElement, async () => { await registerPasskey(); renderPasskeys(); }));
   renderCats(); renderRecurring(); renderPasskeys();

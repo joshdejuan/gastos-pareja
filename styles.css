@@ -11,8 +11,17 @@
   font-family: ui-sans-serif, system-ui, -apple-system, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
   color-scheme: light;
 }
+:root[data-theme="dark"] {
+    --bg: var(--night); --text: var(--mist); --text-2: rgba(234,234,234,.75); --muted: rgba(234,234,234,.48);
+    --glass: rgba(255,255,255,.07); --glass-strong: rgba(48,54,66,.72);
+    --glass-edge: rgba(255,255,255,.16); --glass-shadow: 0 12px 44px rgba(0,0,0,.35);
+    --line: rgba(234,234,234,.1); --track: rgba(234,234,234,.09);
+    --danger: var(--pink); --pos: var(--cyan);
+    --blob-a: rgba(8,217,214,.32); --blob-b: rgba(255,46,99,.3);
+    color-scheme: dark;
+}
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme="light"]) {
     --bg: var(--night); --text: var(--mist); --text-2: rgba(234,234,234,.75); --muted: rgba(234,234,234,.48);
     --glass: rgba(255,255,255,.07); --glass-strong: rgba(48,54,66,.72);
     --glass-edge: rgba(255,255,255,.16); --glass-shadow: 0 12px 44px rgba(0,0,0,.35);
@@ -178,7 +187,8 @@ dialog::backdrop { background: rgba(37,42,52,.35); -webkit-backdrop-filter: blur
 
 /* =================== v3: piezas nuevas =================== */
 :root { --s-in: #05a9a6; --s-out: #e0144c; --warn: #b26a00; }
-@media (prefers-color-scheme: dark) { :root { --s-in: #06bfbc; --s-out: #ff2e63; --warn: #ffb547; } }
+:root[data-theme="dark"] { --s-in: #06bfbc; --s-out: #ff2e63; --warn: #ffb547; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --s-in: #06bfbc; --s-out: #ff2e63; --warn: #ffb547; } }
 
 .live { display: inline-flex; align-items: center; gap: 5px; margin-left: 8px; font-size: .7rem; color: var(--text-2); }
 .live::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--cyan); box-shadow: 0 0 0 3px rgba(8,217,214,.25); animation: pulse 2.4s ease-in-out infinite; }
@@ -257,3 +267,8 @@ input[type="search"]::-webkit-search-cancel-button { filter: grayscale(1); }
 .x:hover { color: var(--danger); background: var(--track); }
 
 .narrow #btn-forgot { display: block; margin: 14px auto 0; }
+
+/* ajustes: tema y contraseña */
+.seg.theme { margin-bottom: 4px; }
+#pw-form .btn { margin-top: 4px; }
+#pw-forgot { display: block; margin-top: 10px; }

@@ -6,12 +6,13 @@
   <meta http-equiv="Content-Security-Policy"
         content="default-src 'self'; script-src 'self' https://cdn.jsdelivr.net; connect-src 'self' https://*.supabase.co wss://*.supabase.co https://cdn.jsdelivr.net; style-src 'self'; img-src 'self' data:; manifest-src 'self'; base-uri 'none'; form-action 'none'">
   <meta name="referrer" content="no-referrer">
-  <meta name="theme-color" content="#eaeaea" media="(prefers-color-scheme: light)">
-  <meta name="theme-color" content="#252a34" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" id="tc-light" content="#eaeaea" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" id="tc-dark" content="#252a34" media="(prefers-color-scheme: dark)">
   <title>Gastos</title>
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <script src="theme.js"></script>
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
@@ -159,6 +160,27 @@
       <ul id="pk-list" class="list"></ul>
       <button id="pk-add" class="btn">Activar en este dispositivo</button>
       <p class="hint" id="pk-hint">Cada uno lo activa en su propio móvil u ordenador. La contraseña sigue funcionando.</p>
+    </section>
+
+    <section>
+      <h2>Apariencia</h2>
+      <div class="seg theme" id="theme-seg" role="radiogroup" aria-label="Tema">
+        <button type="button" data-theme="auto">Automático</button>
+        <button type="button" data-theme="light">Claro</button>
+        <button type="button" data-theme="dark">Oscuro</button>
+      </div>
+      <p class="hint">«Automático» sigue el modo claro u oscuro de tu móvil. Se guarda en cada dispositivo.</p>
+    </section>
+
+    <section>
+      <h2>Contraseña</h2>
+      <form id="pw-form">
+        <label>Contraseña actual<input type="password" name="cur" required autocomplete="current-password"></label>
+        <label>Nueva contraseña<input type="password" name="p1" required minlength="10" autocomplete="new-password"></label>
+        <label>Repite la nueva<input type="password" name="p2" required minlength="10" autocomplete="new-password"></label>
+        <button class="btn primary">Cambiar contraseña</button>
+      </form>
+      <button type="button" id="pw-forgot" class="link">¿No recuerdas la actual? Te enviamos un enlace al email</button>
     </section>
 
     <section>
