@@ -1,6 +1,11 @@
 import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.2/+esm";
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from "./config.js";
 
+// Se lee la dirección ANTES de crear el cliente, porque supabase-js limpia el enlace al procesarlo
+const URLH = new URLSearchParams(location.hash.slice(1)), URLQ = new URLSearchParams(location.search);
+let recovering = URLH.get("type") === "recovery" || URLQ.get("type") === "recovery";   // viene del email de "olvidé la contraseña"
+const linkError = URLH.get("error_code") || URLQ.get("error_code") || URLH.get("error_description") || URLQ.get("error_description");
+
 const sb = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
   auth: { persistSession: true, autoRefreshToken: true, experimental: { passkey: true } },
 });
@@ -132,9 +137,12 @@ const freqLabel = (f, n) => n === 1 ? `Cada ${UNIT[f][0]}` : `Cada ${n} ${UNIT[f
 
 // ---------- arranque y navegación ----------
 sb.auth.onAuthStateChange((evt, session) => {
-  if (evt === "PASSWORD_RECOVERY") {           // llegó desde el enlace de "He olvidado la contraseña"
-    S.user = session?.user ?? null; app.dataset.ready = "1";
-    setTimeout(showReset, 0);
+  // Enlace de "He olvidado la contraseña": se muestra la pantalla de nueva contraseña y nada más,
+  // aunque supabase-js avise también de que ya hay sesión (INITIAL_SESSION / SIGNED_IN llegan antes).
+  if (evt === "PASSWORD_RECOVERY" || (recovering && session?.user)) {
+    recovering = true;
+    S.user = session.user; app.dataset.ready = "1";
+    if (S.view !== "reset") { S.view = "reset"; setTimeout(showReset, 0); }
     return;
   }
   if (S.view === "reset") return;
@@ -147,13 +155,16 @@ sb.auth.onAuthStateChange((evt, session) => {
 });
 
 async function route() {
+  if (recovering || S.view === "reset") return;     // no tapar la pantalla de nueva contraseña
   if (!S.user) return showAuth();
   const members = check(await sb.from("household_members").select("user_id, display_name"));
+  if (recovering || S.view === "reset") return;
   if (!members.length) return showOnboard();
   S.members = members;
   S.household = check(await sb.from("households").select("id, name, invite_code, balance_alert_cents, budget_alert_pct").single());
   await sb.rpc("run_recurring");        // genera los periódicos que tocaban
   await loadRefs();
+  if (recovering || S.view === "reset") return;
   startRealtime();
   S.view === "settings" ? showSettings() : showMain();
 }
@@ -177,6 +188,13 @@ document.addEventListener("visibilitychange", () => {
 });
 darkMq.addEventListener("change", () => { if (getTheme() !== "auto") return; S.view === "main" ? renderAll() : S.view === "settings" && renderCats(); });
 applyTheme(getTheme());
+if (linkError) {
+  history.replaceState(null, "", location.pathname);
+  recovering = false;
+  setTimeout(() => toast(/expired|invalid|otp/i.test(linkError)
+    ? "El enlace ha caducado o ya se usó. Pide otro con «¿Has olvidado la contraseña?»"
+    : "No se pudo usar el enlace del email. Pide otro."), 600);
+}
 
 // ---------- tiempo real ----------
 let rt = null;
@@ -234,6 +252,7 @@ function showAuth() {
 // ---------- nueva contraseña ----------
 function showReset() {
   S.view = "reset"; mount("tpl-reset");
+  hideTip(); if (byId("tx-dialog").open) byId("tx-dialog").close();
   history.replaceState(null, "", location.pathname);   // quita el token de la barra de direcciones
   const f = $("#reset-form");
   f.addEventListener("submit", (e) => {
@@ -241,8 +260,8 @@ function showReset() {
     if (f.p1.value !== f.p2.value) return toast("Las contraseñas no coinciden");
     busy(f, async () => {
       check(await sb.auth.updateUser({ password: f.p1.value }));
+      recovering = false; S.view = "main";
       toast("Contraseña cambiada");
-      S.view = "main";
       await route();
     });
   });

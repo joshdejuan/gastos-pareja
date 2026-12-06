@@ -1,5 +1,5 @@
 // Service worker: cachea solo los archivos de la app (nunca los datos de Supabase)
-const CACHE = "gastos-v9";
+const CACHE = "gastos-v10";
 const SHELL = ["./", "index.html", "styles.css", "theme.js", "app.js", "config.js", "manifest.webmanifest",
   "icons/icon.svg", "icons/icon-192.png", "icons/icon-512.png"];
 
