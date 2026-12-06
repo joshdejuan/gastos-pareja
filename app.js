@@ -27,7 +27,8 @@ const UNIT = { weekly: ["semana", "semanas"], monthly: ["mes", "meses"], yearly:
 
 const app = document.getElementById("app");
 const S = { user: null, household: null, members: [], categories: [], month: firstOfMonth(new Date()),
-            tx: [], view: "main", catKind: "expense", q: "", fcat: "", searchRows: null };
+            tx: [], view: "main", catKind: "expense", q: "", fcat: "", searchRows: null,
+            tags: [], rules: [], templates: [], recurring: [], alertKeys: null };
 
 // ---------- utilidades ----------
 const eur = new Intl.NumberFormat("es-ES", { style: "currency", currency: "EUR" });
@@ -85,6 +86,16 @@ function toast(msg) {
 }
 const nameOf = (uid) => S.members.find((m) => m.user_id === uid)?.display_name ?? "—";
 const catOf = (id) => S.categories.find((c) => c.id === id);
+const tagOf = (id) => S.tags.find((t) => t.id === id);
+const norm = (x) => String(x || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/\s+/g, " ").trim();
+const isTagFilter = () => S.fcat.startsWith("tag:");
+const sameMonth = (a, b) => a.getMonth() === b.getMonth() && a.getFullYear() === b.getFullYear();
+// Regla más específica (patrón más largo) cuyo texto aparece en el concepto
+function matchRule(desc) {
+  const d = norm(desc); if (d.length < 2) return null;
+  return S.rules.filter((r) => d.includes(norm(r.pattern)) && catOf(r.category_id) && !catOf(r.category_id).archived)
+    .sort((a, b) => norm(b.pattern).length - norm(a.pattern).length)[0] || null;
+}
 function check({ data, error }) { if (error) throw error; return data; }
 async function busy(scope, fn) {
   const btns = scope.querySelectorAll("button"); btns.forEach((b) => (b.disabled = true));
@@ -140,11 +151,20 @@ async function route() {
   const members = check(await sb.from("household_members").select("user_id, display_name"));
   if (!members.length) return showOnboard();
   S.members = members;
-  S.household = check(await sb.from("households").select("id, name, invite_code").single());
+  S.household = check(await sb.from("households").select("id, name, invite_code, balance_alert_cents, budget_alert_pct").single());
   await sb.rpc("run_recurring");        // genera los periódicos que tocaban
-  await loadCategories();
+  await loadRefs();
   startRealtime();
   S.view === "settings" ? showSettings() : showMain();
+}
+async function loadRefs() {
+  const [c, t, r, p] = await Promise.all([
+    sb.from("categories").select("id, kind, name, color, archived, monthly_budget_cents").order("created_at"),
+    sb.from("tags").select("id, name, color").order("name"),
+    sb.from("rules").select("id, pattern, category_id").order("created_at"),
+    sb.from("templates").select("id, kind, category_id, amount_cents, description, tag_ids").order("created_at"),
+  ]);
+  S.categories = check(c); S.tags = check(t); S.rules = check(r); S.templates = check(p);
 }
 async function loadCategories() {
   S.categories = check(await sb.from("categories").select("id, kind, name, color, archived, monthly_budget_cents").order("created_at"));
@@ -171,10 +191,17 @@ function startRealtime() {
       if (S.view === "main") renderAll(); else if (S.view === "settings") renderCats();
     })
     .on("postgres_changes", { event: "*", schema: "public", table: "recurring", filter }, () => {
-      if (S.view === "settings") renderRecurring();
+      if (S.view === "settings") renderRecurring(); else rtRefresh();
     })
+    .on("postgres_changes", { event: "*", schema: "public", table: "tags", filter }, refsChanged)
+    .on("postgres_changes", { event: "*", schema: "public", table: "rules", filter }, refsChanged)
+    .on("postgres_changes", { event: "*", schema: "public", table: "templates", filter }, refsChanged)
     .subscribe((status) => { const l = byId("live"); if (l) l.hidden = status !== "SUBSCRIBED"; S.live = status === "SUBSCRIBED"; });
 }
+const refsChanged = debounce(async () => {
+  await loadRefs();
+  if (S.view === "main") renderAll(); else if (S.view === "settings") { renderCats(); renderTags(); renderRules(); renderTemplates(); }
+}, 300);
 function stopRealtime() { if (rt) { sb.removeChannel(rt); rt = null; S.live = false; } }
 
 // ---------- login ----------
@@ -249,7 +276,7 @@ function showMain() {
   fillCatFilter();
   fc.value = S.fcat;
   q.addEventListener("input", debounce(() => { S.q = q.value.trim(); runSearch(); }, 300));
-  fc.addEventListener("change", () => { S.fcat = fc.value; S.q ? runSearch() : renderList(); });
+  fc.addEventListener("change", () => { S.fcat = fc.value; S.q || isTagFilter() ? runSearch() : renderList(); });
 
   offerPasskey();
   refresh();
@@ -262,7 +289,14 @@ function fillCatFilter() {
     S.categories.filter((c) => c.kind === kind && !c.archived).forEach((c) => g.append(el("option", { value: c.id, textContent: c.name })));
     opts.push(g);
   }
-  fc.replaceChildren(...opts); fc.value = S.fcat;
+  if (S.tags.length) {
+    const g = el("optgroup", { label: "Etiquetas (todos los meses)" });
+    S.tags.forEach((t) => g.append(el("option", { value: `tag:${t.id}`, textContent: `# ${t.name}` })));
+    opts.push(g);
+  }
+  fc.replaceChildren(...opts);
+  if (S.fcat && ![...fc.options].some((o) => o.value === S.fcat)) S.fcat = "";
+  fc.value = S.fcat;
 }
 function moveMonth(n) { S.month = addMonths(S.month, n); refresh(); }
 
@@ -270,16 +304,19 @@ async function refresh() {
   if (S.view !== "main") return;
   $("#m-label").textContent = cap(monthFmt.format(S.month));
   const from = iso(S.month), to = iso(addMonths(S.month, 1));
-  const [tx, trend, prev] = await Promise.all([
-    sb.from("transactions").select("id, kind, category_id, amount_cents, description, spent_on, recurring_id, created_by")
+  const [tx, trend, prev, rec] = await Promise.all([
+    sb.from("transactions").select("id, kind, category_id, amount_cents, description, spent_on, recurring_id, created_by, tag_ids")
       .in("kind", ["expense", "income"])
       .gte("spent_on", from).lt("spent_on", to).order("spent_on", { ascending: false }).order("created_at", { ascending: false }),
     sb.rpc("month_totals", { p_end: from, p_months: 12 }),
     sb.rpc("category_totals", { p_from: iso(addMonths(S.month, -3)), p_to: from }),
+    sameMonth(S.month, new Date())
+      ? sb.from("recurring").select("id, kind, category_id, amount_cents, description, frequency, interval_count, start_date, end_date, next_date, occurrences, active").eq("active", true)
+      : Promise.resolve({ data: [], error: null }),
   ]);
   try {
-    S.tx = check(tx); S.trend = check(trend); S.prevCats = check(prev);
-    if (S.view === "main") { renderAll(); if (S.q) runSearch(); }
+    S.tx = check(tx); S.trend = check(trend); S.prevCats = check(prev); S.recurring = check(rec);
+    if (S.view === "main") renderAll();
   } catch (e) { toast(friendly(e)); }
 }
 
@@ -292,16 +329,136 @@ function renderAll() {
   $("#k-net").textContent = (tIn - tOut < 0 ? "−" : "") + fmt(Math.abs(tIn - tOut));
   const byCat = new Map();
   for (const t of exp) byCat.set(t.category_id, (byCat.get(t.category_id) || 0) + t.amount_cents);
-  renderBudgets(byCat);
+  const fc = forecast(byCat, tIn);
+  renderAlerts(byCat, fc, tIn, tOut);
+  renderForecast(fc);
+  renderBudgets(byCat, fc);
   renderChart(byCat, tOut);
   renderTrend();
   renderInsights(byCat, tOut);
   fillCatFilter();
-  if (!S.q) renderList();
+  if (S.q || isTagFilter()) runSearch(); else renderList();
+}
+
+// ---------- previsión de fin de mes ----------
+// Gastado + periódicos que faltan este mes + gasto variable estimado.
+// El variable se estima por categoría combinando el ritmo de este mes con lo habitual en los 3 meses anteriores;
+// los gastos puntuales grandes (p. ej. un hotel) y las categorías con un solo movimiento (p. ej. una factura)
+// cuentan como gastados pero no se extrapolan.
+function forecast(byCat, tIn) {
+  const now = new Date();
+  if (!sameMonth(S.month, now)) return null;
+  const dim = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate(), day = now.getDate(), left = dim - day;
+  const today = iso(now), endEx = iso(addMonths(S.month, 1));
+  const pend = [];
+  for (const r of S.recurring || []) {
+    for (let k = r.occurrences, n = 0; n < 40; k++, n++) {
+      const d = stepDate(r.start_date, r.frequency, r.interval_count || 1, k);
+      if (d >= endEx || (r.end_date && d > r.end_date)) break;
+      if (d > today) pend.push({ ...r, date: d });
+    }
+  }
+  pend.sort((a, b) => a.date.localeCompare(b.date));
+  const pendExp = pend.filter((p) => p.kind === "expense"), pendInc = pend.filter((p) => p.kind === "income");
+  const sum = (a) => a.reduce((x, t) => x + t.amount_cents, 0);
+  const exp = S.tx.filter((t) => t.kind === "expense");
+  const variable = exp.filter((t) => !t.recurring_id);
+  // umbral de "gasto puntual": más de 100 € y más de 3 veces la mediana de los gastos variables
+  const amts = variable.map((t) => t.amount_cents).sort((a, b) => a - b);
+  const median = amts.length ? amts[Math.floor(amts.length / 2)] : 0;
+  const bigLimit = Math.max(10000, 3 * median);
+  const paceByCat = new Map(), pendByCat = new Map(), countByCat = new Map(), oneOffs = [];
+  for (const t of variable) {
+    if (t.amount_cents > bigLimit) { oneOffs.push(t); continue; }
+    paceByCat.set(t.category_id, (paceByCat.get(t.category_id) || 0) + t.amount_cents);
+    countByCat.set(t.category_id, (countByCat.get(t.category_id) || 0) + 1);
+  }
+  // solo se extrapola el gasto frecuente (≥ 2 movimientos este mes); una factura suelta no se repite cada día
+  for (const [id, n] of countByCat) if (n < 2) paceByCat.delete(id);
+  pendExp.forEach((p) => pendByCat.set(p.category_id, (pendByCat.get(p.category_id) || 0) + p.amount_cents));
+  const hist = new Map((S.prevCats || []).map((r) => [r.category_id, Number(r.total) / 3]));
+  const w = day / dim;            // cuanto más avanzado el mes, más pesa el ritmo actual
+  const projMap = new Map();
+  const ids = new Set([...byCat.keys(), ...pendByCat.keys(), ...hist.keys()]);
+  for (const id of ids) {
+    if (!catOf(id) || catOf(id).kind !== "expense") continue;
+    const base = (byCat.get(id) || 0) + (pendByCat.get(id) || 0);
+    const pace = base + ((paceByCat.get(id) || 0) / day) * left;
+    const h = hist.get(id);
+    const p = h ? w * pace + (1 - w) * Math.max(h, base) : pace;
+    projMap.set(id, Math.round(Math.max(base, p)));
+  }
+  const projCat = (id) => projMap.get(id) ?? ((byCat.get(id) || 0) + (pendByCat.get(id) || 0));
+  const spent = sum(exp), pendExpTotal = sum(pendExp);
+  const total = [...projMap.values()].reduce((a, b) => a + b, 0) + (byCat.get(null) || 0);
+  const estVar = Math.max(0, total - spent - pendExpTotal);
+  return { day, left, dim, spent, pendExp, pendInc, pendExpTotal, pendIncTotal: sum(pendInc), estVar, total,
+           incTotal: tIn + sum(pendInc), projCat, oneOffs, bigLimit, usesHistory: hist.size > 0 };
+}
+function renderForecast(fc) {
+  const sec = $("#fc-sec");
+  sec.hidden = !fc || (!fc.spent && !fc.pendExpTotal);
+  if (sec.hidden) return;
+  const part = (v) => fc.total ? `${(v / fc.total) * 100}%` : "0";
+  const bar = el("div", { className: "fc-bar", role: "img", aria: { label: `Gasto previsto ${fmt0(fc.total)}: gastado ${fmt0(fc.spent)}, periódicos pendientes ${fmt0(fc.pendExpTotal)}, estimado ${fmt0(fc.estVar)}` } },
+    el("span", { className: "s1", style: { width: part(fc.spent) } }),
+    fc.pendExpTotal ? el("span", { className: "s2", style: { width: part(fc.pendExpTotal) } }) : null,
+    fc.estVar ? el("span", { className: "s3", style: { width: part(fc.estVar) } }) : null);
+  const pendTxt = fc.pendExp.length
+    ? fc.pendExp.slice(0, 4).map((p) => `${p.description} (${shortDate(p.date)})`).join(", ") + (fc.pendExp.length > 4 ? ` y ${fc.pendExp.length - 4} más` : "")
+    : "ninguno";
+  const saving = fc.incTotal - fc.total;
+  const budgetTot = S.categories.filter((c) => c.kind === "expense" && !c.archived && c.monthly_budget_cents).reduce((x, c) => x + c.monthly_budget_cents, 0);
+  const projBudgeted = S.categories.filter((c) => c.kind === "expense" && !c.archived && c.monthly_budget_cents).reduce((x, c) => x + fc.projCat(c.id), 0);
+  $("#fc").replaceChildren(...[
+    el("div", { className: "fc-head" },
+      el("div", {}, el("span", { className: "label", textContent: "Gasto previsto" }), el("span", { className: "num", textContent: fmt0(fc.total) })),
+      fc.incTotal ? el("div", {}, el("span", { className: "label", textContent: "Ahorro previsto" }), el("span", { className: "num" + (saving < 0 ? " neg" : ""), textContent: (saving < 0 ? "−" : "") + fmt0(Math.abs(saving)) })) : null),
+    bar,
+    el("ul", { className: "fc-legend" },
+      el("li", {}, el("i", { className: "k s1" }), el("span", { textContent: "Ya gastado" }), el("b", { textContent: fmt0(fc.spent) })),
+      el("li", {}, el("i", { className: "k s2" }), el("span", { textContent: `Periódicos pendientes: ${pendTxt}` }), el("b", { textContent: fmt0(fc.pendExpTotal) })),
+      el("li", {}, el("i", { className: "k s3" }), el("span", { textContent: `Resto estimado para los ${fc.left} día${fc.left === 1 ? "" : "s"} que quedan` + (fc.usesHistory ? " (ritmo de este mes y lo habitual en meses anteriores)" : " (al ritmo de este mes)") }), el("b", { textContent: fmt0(fc.estVar) }))),
+    fc.oneOffs.length ? el("p", { className: "hint", textContent: `Gastos puntuales que no se extrapolan: ${fc.oneOffs.slice(0, 3).map((t) => `${t.description} (${fmt0(t.amount_cents)})`).join(", ")}${fc.oneOffs.length > 3 ? "…" : ""}` }) : null,
+    fc.pendIncTotal ? el("p", { className: "hint", textContent: `Ingresos previstos: ${fmt0(fc.incTotal)}, incluidos ${fmt0(fc.pendIncTotal)} de periódicos que aún no han llegado.` }) : null,
+    budgetTot ? el("p", { className: "hint", textContent: `Categorías con presupuesto: previsión ${fmt0(projBudgeted)} de ${fmt0(budgetTot)}` + (projBudgeted > budgetTot ? ` (${fmt0(projBudgeted - budgetTot)} por encima)` : " (dentro)") }) : null,
+    fc.day < 5 ? el("p", { className: "hint", textContent: "Es principio de mes: la estimación se irá afinando con los días." }) : null].filter(Boolean));
+}
+
+// ---------- avisos ----------
+function computeAlerts(byCat, fc, tIn, tOut) {
+  if (!sameMonth(S.month, new Date())) return [];
+  const out = [], pct = S.household.budget_alert_pct, bal = S.household.balance_alert_cents;
+  for (const c of S.categories.filter((c) => c.kind === "expense" && !c.archived && c.monthly_budget_cents)) {
+    const spent = byCat.get(c.id) || 0, b = c.monthly_budget_cents;
+    if (pct != null && spent > b) out.push({ key: `over:${c.id}`, level: "bad", text: `${c.name}: presupuesto superado en ${fmt0(spent - b)} (${fmt0(spent)} de ${fmt0(b)})` });
+    else if (pct != null && pct < 100 && spent >= b * pct / 100) out.push({ key: `pct:${c.id}`, level: "warn", text: `${c.name}: lleváis el ${Math.round(spent / b * 100)} % del presupuesto (quedan ${fmt0(b - spent)})` });
+    else if (pct != null && fc && fc.day >= 5 && fc.projCat(c.id) > b) out.push({ key: `fc:${c.id}`, level: "warn", text: `${c.name}: a este ritmo acabará en ${fmt0(fc.projCat(c.id))}, ${fmt0(fc.projCat(c.id) - b)} por encima del presupuesto` });
+  }
+  if (bal != null) {
+    const saldo = tIn - tOut;
+    const s = (v) => (v < 0 ? "−" : "") + fmt0(Math.abs(v));
+    if (saldo < bal) out.push({ key: "bal", level: "bad", text: `El saldo del mes es ${s(saldo)}, por debajo de vuestro aviso de ${s(bal)}` });
+    else if (fc && fc.day >= 5 && fc.incTotal - fc.total < bal) out.push({ key: "balfc", level: "warn", text: `A este ritmo terminaréis el mes con ${s(fc.incTotal - fc.total)}, por debajo de vuestro aviso de ${s(bal)}` });
+  }
+  return out.sort((a, b) => (a.level === "bad" ? 0 : 1) - (b.level === "bad" ? 0 : 1));
+}
+function renderAlerts(byCat, fc, tIn, tOut) {
+  const alerts = computeAlerts(byCat, fc, tIn, tOut);
+  $("#alerts-sec").hidden = !alerts.length;
+  $("#alerts").replaceChildren(...alerts.map((a) => el("li", { className: a.level },
+    el("span", { className: "ic", aria: { hidden: "true" }, textContent: a.level === "bad" ? "!" : "↗" }), el("span", { textContent: a.text }))));
+  // notificación dentro de la app cuando aparece un aviso nuevo (también si lo provoca tu pareja)
+  const keys = new Set(alerts.map((a) => a.key));
+  if (S.alertKeys && sameMonth(S.month, new Date())) {
+    const fresh = alerts.find((a) => !S.alertKeys.has(a.key));
+    if (fresh) toast(`⚠ ${fresh.text}`);
+  }
+  if (sameMonth(S.month, new Date())) S.alertKeys = keys;
 }
 
 // ---------- presupuestos ----------
-function renderBudgets(byCat) {
+function renderBudgets(byCat, fc) {
   const cats = S.categories.filter((c) => c.kind === "expense" && !c.archived && c.monthly_budget_cents);
   $("#budget-sec").hidden = !cats.length;
   if (!cats.length) return;
@@ -313,7 +470,9 @@ function renderBudgets(byCat) {
     tb += b; ts += spent;
     const over = spent > b, warn = !over && ratio >= 0.9;
     const fill = el("span", { className: "fl" + (over ? " over" : ""), style: { width: `${Math.min(ratio, 1) * 100}%`, background: over ? "" : col(c.color) } });
-    const status = over ? `⚠ ${fmt0(spent - b)} por encima` : warn ? `Casi agotado · quedan ${fmt0(b - spent)}` : `Quedan ${fmt0(b - spent)}`;
+    const proj = fc && fc.day >= 5 ? fc.projCat(c.id) : null;
+    const status = (over ? `⚠ ${fmt0(spent - b)} por encima` : warn ? `Casi agotado · quedan ${fmt0(b - spent)}` : `Quedan ${fmt0(b - spent)}`)
+      + (proj != null && !over ? ` · previsión ${fmt0(proj)}${proj > b ? ` (${fmt0(proj - b)} por encima)` : ""}` : "");
     return el("div", { className: "b" + (over ? " is-over" : "") },
       el("div", { className: "bh" },
         el("span", { className: "nm" }, el("span", { className: "dot", style: { background: col(c.color) } }), c.name),
@@ -423,11 +582,13 @@ function renderInsights(byCat, total) {
 function txRow(t, withYear) {
   const c = catOf(t.category_id);
   const meta = [c?.name ?? "Sin categoría", `añadido por ${t.created_by === S.user.id ? "ti" : nameOf(t.created_by)}`].join(" · ");
+  const tags = (t.tag_ids || []).map(tagOf).filter(Boolean);
   return el("li", { className: "tap", tabIndex: 0, onclick: () => openTx(t), onkeydown: (e) => e.key === "Enter" && openTx(t) },
     el("div", { className: "main" },
       el("div", { className: "t", textContent: t.description }),
       el("div", { className: "s" }, c ? el("span", { className: "dot", style: { background: col(c.color) } }) : null,
-        el("span", { textContent: meta + (t.recurring_id ? " · ↻" : "") }))),
+        el("span", { textContent: meta + (t.recurring_id ? " · ↻" : "") }),
+        ...tags.map((g) => el("span", { className: "tagpill" }, el("i", { style: { background: col(g.color) } }), g.name)))),
     el("span", { className: t.kind === "income" ? "a in" : "a", textContent: (t.kind === "income" ? "+" : "−") + fmt(t.amount_cents) }));
 }
 function renderRows(rows, emptyText, withYear) {
@@ -442,6 +603,7 @@ function renderRows(rows, emptyText, withYear) {
 }
 function renderList() {
   if (S.view !== "main") return;
+  if (isTagFilter()) { runSearch(); return; }
   const rows = S.fcat ? S.tx.filter((t) => t.category_id === S.fcat) : S.tx;
   const c = catOf(S.fcat);
   $("#list-title").textContent = c ? `Movimientos · ${c.name} (${fmt(rows.reduce((s, t) => s + t.amount_cents, 0))})` : "Movimientos";
@@ -449,24 +611,31 @@ function renderList() {
 }
 async function runSearch() {
   if (S.view !== "main") return;
-  if (!S.q) { renderList(); return; }
   const clean = S.q.replace(/[%_*\\(),."']/g, " ").trim();
-  if (!clean) { renderList(); return; }
-  let query = sb.from("transactions").select("id, kind, category_id, amount_cents, description, spent_on, recurring_id, created_by")
-    .in("kind", ["expense", "income"]).ilike("description", `%${clean}%`)
-    .order("spent_on", { ascending: false }).order("created_at", { ascending: false }).limit(100);
-  if (S.fcat) query = query.eq("category_id", S.fcat);
+  const tagId = isTagFilter() ? S.fcat.slice(4) : null;
+  if (!clean && !tagId) { renderList(); return; }
+  const stamp = `${clean}|${S.fcat}`;
+  let query = sb.from("transactions").select("id, kind, category_id, amount_cents, description, spent_on, recurring_id, created_by, tag_ids")
+    .in("kind", ["expense", "income"])
+    .order("spent_on", { ascending: false }).order("created_at", { ascending: false }).limit(tagId && !clean ? 500 : 100);
+  if (clean) query = query.ilike("description", `%${clean}%`);
+  if (tagId) query = query.contains("tag_ids", [tagId]);
+  else if (S.fcat) query = query.eq("category_id", S.fcat);
   const { data, error } = await query;
   if (error) return toast(friendly(error));
-  if (S.q.replace(/[%_*\\(),."']/g, " ").trim() !== clean) return;   // llegó una búsqueda más nueva
+  if (`${S.q.replace(/[%_*\\(),."']/g, " ").trim()}|${S.fcat}` !== stamp) return;   // llegó una búsqueda más nueva
   const tot = data.filter((t) => t.kind === "expense").reduce((s, t) => s + t.amount_cents, 0);
-  $("#list-title").textContent = `${data.length === 100 ? "100+" : data.length} resultado${data.length === 1 ? "" : "s"}` + (tot ? ` · ${fmt(tot)} en gastos` : "");
-  renderRows(data, `Nada coincide con «${S.q}»`, true);
+  const n = data.length >= 100 && !(tagId && !clean) ? "100+" : String(data.length);
+  const tg = tagId && tagOf(tagId);
+  $("#list-title").textContent = tg && !clean
+    ? `# ${tg.name} · ${n} movimiento${data.length === 1 ? "" : "s"}` + (tot ? ` · ${fmt(tot)} en gastos` : "")
+    : `${n} resultado${data.length === 1 ? "" : "s"}` + (tot ? ` · ${fmt(tot)} en gastos` : "");
+  renderRows(data, clean ? `Nada coincide con «${S.q}»` : "Aún no hay movimientos con esta etiqueta", true);
 }
 
 // ---------- formulario de movimiento ----------
 const dlg = byId("tx-dialog"), f = byId("tx-form");
-let editing = null, kind = "expense";
+let editing = null, kind = "expense", selTags = new Set(), catTouched = false, ruleUsed = null;
 
 function setKind(k) {
   kind = k;
@@ -478,6 +647,83 @@ function setKind(k) {
 }
 byId("tx-kind").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b && !editing) setKind(b.dataset.kind); });
 byId("tx-cancel").addEventListener("click", () => dlg.close());
+
+function renderTplChips() {
+  const box = byId("tpl-chips");
+  box.hidden = !!editing || !S.templates.length;
+  box.replaceChildren(...S.templates.filter((t) => catOf(t.category_id)).map((t) => el("button", {
+    type: "button", className: "chip tpl", title: `${t.description}${t.amount_cents ? " · " + fmt(t.amount_cents) : ""}`,
+    onclick: () => useTemplate(t) }, t.description, t.amount_cents ? el("small", { textContent: fmt(t.amount_cents) }) : null)));
+}
+function useTemplate(t) {
+  setKind(t.kind); f.cat.value = t.category_id; f.desc.value = t.description;
+  f.amount.value = t.amount_cents ? centsToInput(t.amount_cents) : "";
+  selTags = new Set((t.tag_ids || []).filter(tagOf)); catTouched = true; ruleUsed = null;
+  renderTagChips(); updateRuleHint(); updateRepeatUI();
+  (t.amount_cents ? f.querySelector("button[type=submit]") : f.amount).focus();
+}
+function renderTagChips() {
+  const box = byId("tag-chips");
+  const chips = S.tags.map((g) => el("button", { type: "button", className: "chip" + (selTags.has(g.id) ? " on" : ""), aria: { pressed: selTags.has(g.id) },
+    onclick: () => { selTags.has(g.id) ? selTags.delete(g.id) : selTags.add(g.id); renderTagChips(); } },
+    el("i", { style: { background: col(g.color) } }), g.name));
+  const add = el("button", { type: "button", className: "chip add", textContent: "+ Nueva", onclick: () => {
+    const inp = el("input", { className: "chip-input", maxLength: 30, placeholder: "Nombre", aria: { label: "Nueva etiqueta" } });
+    let fired = false;
+    const done = async () => {
+      if (fired) return; fired = true;
+      const name = inp.value.trim(); if (!name) { renderTagChips(); return; }
+      const used = new Set(S.tags.map((g) => g.color));
+      const color = PALETTE.find((p) => !used.has(p)) ?? PALETTE[S.tags.length % PALETTE.length];
+      const { data, error } = await sb.from("tags").insert({ household_id: S.household.id, name, color }).select("id, name, color").single();
+      if (error) { toast(/tags_name_uq|duplicate/.test(error.message) ? "Ya existe una etiqueta con ese nombre" : friendly(error)); renderTagChips(); return; }
+      S.tags.push(data); S.tags.sort((a, b) => a.name.localeCompare(b.name)); selTags.add(data.id); renderTagChips();
+    };
+    inp.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); done(); } if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); renderTagChips(); } });
+    inp.addEventListener("blur", done, { once: true });
+    add.replaceWith(inp); inp.focus();
+  } });
+  box.replaceChildren(...chips, add);
+}
+function updateRuleHint() {
+  const p = byId("rule-hint");
+  if (editing) { p.hidden = true; return; }
+  if (ruleUsed) { p.hidden = false; p.replaceChildren(`Categoría puesta por la regla «${ruleUsed.pattern}»`); return; }
+  const desc = f.desc.value.trim(), c = catOf(f.cat.value);
+  if (catTouched && desc.length >= 2 && c && !matchRule(desc)) {
+    const pattern = desc.slice(0, 60);
+    p.hidden = false;
+    p.replaceChildren(el("button", { type: "button", className: "link", textContent: `+ Crear regla: «${pattern}» → ${c.name}`, onclick: async () => {
+      const { error } = await sb.from("rules").insert({ household_id: S.household.id, pattern, category_id: c.id });
+      if (error) return toast(/rules_pattern_uq|duplicate/.test(error.message) ? "Ya hay una regla con ese texto" : friendly(error));
+      await loadRefs(); ruleUsed = matchRule(desc); updateRuleHint(); toast("Regla creada: la próxima vez la categoría se pondrá sola");
+    } }));
+    return;
+  }
+  p.hidden = true;
+}
+f.desc.addEventListener("input", () => {
+  if (editing) return;
+  if (!catTouched) {
+    const r = matchRule(f.desc.value);
+    if (r) { const c = catOf(r.category_id); if (c.kind !== kind) setKind(c.kind); f.cat.value = c.id; }
+    ruleUsed = r;
+  }
+  updateRuleHint();
+});
+f.cat.addEventListener("change", () => { catTouched = true; ruleUsed = null; updateRuleHint(); });
+byId("tx-kind").addEventListener("click", () => { if (!editing) { ruleUsed = null; updateRuleHint(); } });
+byId("tx-save-tpl").addEventListener("click", (e) => {
+  const desc = f.desc.value.trim();
+  if (!desc || !f.cat.value) { f.desc.focus(); return toast("Escribe al menos el concepto y la categoría"); }
+  const raw = f.amount.value.trim(), cents = raw ? parseCents(raw) : null;
+  if (raw && !cents) return toast("Importe no válido");
+  busy(e.target.parentElement, async () => {
+    check(await sb.from("templates").insert({ household_id: S.household.id, kind, category_id: f.cat.value, amount_cents: cents, description: desc, tag_ids: [...selTags] }));
+    await loadRefs(); renderTplChips();
+    toast(`Plantilla «${desc}» guardada${cents ? "" : " (sin importe fijo)"}`);
+  });
+});
 
 function repeatSpec() {
   const v = f.repeat.value;
@@ -518,6 +764,7 @@ function updateRepeatUI() {
 
 function openTx(t = null) {
   editing = t; f.reset();
+  selTags = new Set((t?.tag_ids || []).filter(tagOf)); catTouched = !!t; ruleUsed = null;
   setKind(t?.kind ?? "expense");
   if (t) {
     f.amount.value = centsToInput(t.amount_cents); f.desc.value = t.description; f.cat.value = t.category_id;
@@ -531,6 +778,8 @@ function openTx(t = null) {
   }
   byId("repeat-block").hidden = !!t;
   byId("tx-delete").hidden = !t;
+  byId("tx-save-tpl").hidden = !!t;
+  renderTplChips(); renderTagChips(); updateRuleHint();
   updateRepeatUI();
   dlg.showModal();
   if (!t) f.amount.focus();
@@ -541,7 +790,7 @@ f.addEventListener("submit", (e) => {
   const cents = parseCents(f.amount.value);
   if (!cents) return toast("Importe no válido");
   if (!f.cat.value) return toast("Crea antes una categoría en Ajustes");
-  const row = { category_id: f.cat.value, amount_cents: cents, description: f.desc.value.trim() };
+  const row = { category_id: f.cat.value, amount_cents: cents, description: f.desc.value.trim(), tag_ids: [...selTags].filter(tagOf) };
   const spec = editing ? null : repeatSpec();
   if (spec?.end && spec.end < f.date.value) return toast("La fecha final es anterior a la primera");
   busy(f, async () => {
@@ -610,7 +859,7 @@ function showSettings() {
     const color = PALETTE.find((p) => !used.has(p)) ?? PALETTE[used.size % PALETTE.length];
     busy(add, async () => {
       check(await sb.from("categories").insert({ household_id: S.household.id, kind: S.catKind, name: add.name.value.trim(), color }));
-      add.reset(); await loadCategories(); renderCats();
+      add.reset(); await loadCategories(); renderCats(); fillRuleCats();
     });
   });
 
@@ -646,7 +895,126 @@ function showSettings() {
   }));
 
   $("#pk-add").addEventListener("click", (e) => busy(e.target.parentElement, async () => { await registerPasskey(); renderPasskeys(); }));
-  renderCats(); renderRecurring(); renderPasskeys();
+
+  // etiquetas
+  const ta = $("#tag-add");
+  ta.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const used = new Set(S.tags.map((g) => g.color));
+    const color = PALETTE.find((p) => !used.has(p)) ?? PALETTE[S.tags.length % PALETTE.length];
+    busy(ta, async () => {
+      const { error } = await sb.from("tags").insert({ household_id: S.household.id, name: ta.name.value.trim(), color });
+      if (error) throw new Error(/tags_name_uq|duplicate/.test(error.message) ? "Ya existe una etiqueta con ese nombre" : error.message);
+      ta.reset(); await loadRefs(); renderTags();
+    });
+  });
+
+  // reglas
+  const ra = $("#rule-add");
+  fillRuleCats();
+  ra.addEventListener("submit", (e) => {
+    e.preventDefault();
+    busy(ra, async () => {
+      const { error } = await sb.from("rules").insert({ household_id: S.household.id, pattern: ra.pattern.value.trim(), category_id: ra.cat.value });
+      if (error) throw new Error(/rules_pattern_uq|duplicate/.test(error.message) ? "Ya hay una regla con ese texto" : error.message);
+      ra.pattern.value = ""; await loadRefs(); renderRules(); toast("Regla añadida");
+    });
+  });
+
+  // avisos
+  const af = $("#alert-form");
+  af.bal.value = S.household.balance_alert_cents != null ? centsToInput(S.household.balance_alert_cents).replace(/^-/, "−") : "";
+  af.pct.value = S.household.budget_alert_pct != null ? String(S.household.budget_alert_pct) : "";
+  af.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const raw = af.bal.value.trim().replace("−", "-");
+    let bal = null;
+    if (raw) {
+      const neg = raw.startsWith("-"), abs = raw.replace(/^-/, "");
+      const v = /^0+([.,]0{1,2})?$/.test(abs) ? 0 : parseCents(abs);
+      if (v == null) return toast("Importe del aviso no válido");
+      bal = neg ? -v : v;
+    }
+    const pct = af.pct.value ? Number(af.pct.value) : null;
+    busy(af, async () => {
+      check(await sb.from("households").update({ balance_alert_cents: bal, budget_alert_pct: pct }).eq("id", S.household.id));
+      S.household.balance_alert_cents = bal; S.household.budget_alert_pct = pct; S.alertKeys = null;
+      toast("Avisos guardados");
+    });
+  });
+
+  renderCats(); renderTags(); renderRules(); renderTemplates(); renderRecurring(); renderPasskeys();
+}
+
+function fillRuleCats() {
+  const sel = $("#rule-add")?.cat; if (!sel) return;
+  const prev = sel.value;
+  const groups = [["expense", "Gastos"], ["income", "Ingresos"]].map(([k, label]) => {
+    const g = el("optgroup", { label });
+    S.categories.filter((c) => c.kind === k && !c.archived).forEach((c) => g.append(el("option", { value: c.id, textContent: c.name })));
+    return g;
+  });
+  sel.replaceChildren(...groups); if (prev) sel.value = prev;
+}
+function renderTags() {
+  const list = $("#tag-list"); if (!list) return;
+  if (!S.tags.length) { list.replaceChildren(el("li", { className: "muted", textContent: "Aún no hay etiquetas" })); return; }
+  list.replaceChildren(...S.tags.map((g) => {
+    const name = el("input", { value: g.name, maxLength: 30, aria: { label: "Nombre de la etiqueta" } });
+    name.addEventListener("change", async () => {
+      const v = name.value.trim(); if (!v || v === g.name) { name.value = g.name; return; }
+      const { error } = await sb.from("tags").update({ name: v }).eq("id", g.id);
+      if (error) { toast(/duplicate|tags_name_uq/.test(error.message) ? "Ya existe una etiqueta con ese nombre" : friendly(error)); name.value = g.name; return; }
+      g.name = v; toast("Etiqueta renombrada");
+    });
+    return el("li", {},
+      el("button", { className: "swatch", style: { background: col(g.color) }, title: "Cambiar color", aria: { label: `Cambiar color de ${g.name}` }, onclick: async () => {
+        const next = PALETTE[(PALETTE.indexOf(g.color) + 1) % PALETTE.length];
+        const { error } = await sb.from("tags").update({ color: next }).eq("id", g.id);
+        if (error) return toast(friendly(error)); g.color = next; renderTags();
+      } }),
+      name,
+      el("button", { className: "x", textContent: "×", title: "Borrar etiqueta", aria: { label: `Borrar ${g.name}` }, onclick: async () => {
+        if (!confirm(`¿Borrar la etiqueta «${g.name}»? Se quitará de los movimientos que la tengan (los movimientos no se borran).`)) return;
+        const { error } = await sb.from("tags").delete().eq("id", g.id);
+        if (error) return toast(friendly(error));
+        await loadRefs(); renderTags(); renderTemplates();
+      } }));
+  }));
+}
+function renderRules() {
+  const list = $("#rule-list"); if (!list) return;
+  fillRuleCats();
+  if (!S.rules.length) { list.replaceChildren(el("li", { className: "empty", textContent: "Aún no hay reglas" })); return; }
+  list.replaceChildren(...S.rules.map((r) => {
+    const c = catOf(r.category_id);
+    return el("li", {},
+      el("div", { className: "main" },
+        el("div", { className: "t" }, "Contiene ", el("strong", { textContent: `«${r.pattern}»` })),
+        el("div", { className: "s" }, c ? el("span", { className: "dot", style: { background: col(c.color) } }) : null,
+          el("span", { textContent: `→ ${c?.name ?? "categoría eliminada"}${c?.archived ? " (quitada)" : ""} · ${c?.kind === "income" ? "ingreso" : "gasto"}` }))),
+      el("button", { className: "link danger", textContent: "Eliminar", onclick: async () => {
+        const { error } = await sb.from("rules").delete().eq("id", r.id);
+        if (error) return toast(friendly(error)); await loadRefs(); renderRules();
+      } }));
+  }));
+}
+function renderTemplates() {
+  const list = $("#tpl-list"); if (!list) return;
+  if (!S.templates.length) { list.replaceChildren(el("li", { className: "empty", textContent: "Aún no hay plantillas" })); return; }
+  list.replaceChildren(...S.templates.map((t) => {
+    const c = catOf(t.category_id), tags = (t.tag_ids || []).map(tagOf).filter(Boolean);
+    return el("li", {},
+      el("div", { className: "main" },
+        el("div", { className: "t", textContent: `${t.description}${t.amount_cents ? ` · ${t.kind === "income" ? "+" : "−"}${fmt(t.amount_cents)}` : " · importe libre"}` }),
+        el("div", { className: "s" }, c ? el("span", { className: "dot", style: { background: col(c.color) } }) : null,
+          el("span", { textContent: c?.name ?? "—" }),
+          ...tags.map((g) => el("span", { className: "tagpill" }, el("i", { style: { background: col(g.color) } }), g.name)))),
+      el("button", { className: "link danger", textContent: "Eliminar", onclick: async () => {
+        const { error } = await sb.from("templates").delete().eq("id", t.id);
+        if (error) return toast(friendly(error)); await loadRefs(); renderTemplates();
+      } }));
+  }));
 }
 
 let openSwatch = null;
@@ -764,7 +1132,7 @@ async function renderPasskeys() {
   list.replaceChildren(...keys.map((k) => el("li", {},
     el("div", { className: "main" },
       el("div", { className: "t", textContent: k.friendly_name || "Passkey" }),
-      el("div", { className: "s", textContent: `Añadida el ${shortDate(String(k.created_at).slice(0, 10))}` + (k.last_used_at ? ` · último uso ${shortDate(String(k.last_used_at).slice(0, 10))}` : "") })),
+      el("div", { className: "s", textContent: [k.created_at ? `Añadida el ${shortDate(String(k.created_at).slice(0, 10))}` : null, k.last_used_at ? `último uso ${shortDate(String(k.last_used_at).slice(0, 10))}` : null].filter(Boolean).join(" · ") })),
     el("button", { className: "link danger", textContent: "Quitar", onclick: async () => {
       if (!confirm("¿Quitar este acceso con Face ID / huella?")) return;
       const { error } = await sb.auth.passkey.delete({ passkeyId: k.id });
@@ -776,8 +1144,9 @@ async function renderPasskeys() {
 function exportCsv() {
   const esc = (v) => { let s = String(v ?? ""); if (/^[=+\-@\t\r]/.test(s)) s = "'" + s; return `"${s.replace(/"/g, '""')}"`; };
   const kindName = { expense: "Gasto", income: "Ingreso" };
-  const rows = [["Fecha", "Tipo", "Concepto", "Categoría", "Importe", "Añadido por"]]
+  const rows = [["Fecha", "Tipo", "Concepto", "Categoría", "Etiquetas", "Importe", "Añadido por"]]
     .concat((S.tx || []).map((t) => [t.spent_on, kindName[t.kind], t.description, catOf(t.category_id)?.name ?? "",
+      (t.tag_ids || []).map(tagOf).filter(Boolean).map((g) => g.name).join(", "),
       (t.amount_cents / 100).toFixed(2).replace(".", ","), nameOf(t.created_by)]));
   const csv = "﻿" + rows.map((r) => r.map(esc).join(";")).join("\r\n");
   const a = el("a", { href: URL.createObjectURL(new Blob([csv], { type: "text/csv" })), download: `movimientos-${iso(S.month).slice(0, 7)}.csv` });

@@ -92,10 +92,20 @@
       <span class="note-actions"><button id="pk-yes" class="btn primary small">Activar</button><button id="pk-no" class="link">Ahora no</button></span>
     </p>
 
+    <section id="alerts-sec" class="alerts-sec" hidden aria-live="polite">
+      <h2>Avisos</h2>
+      <ul id="alerts" class="alerts"></ul>
+    </section>
+
     <section class="kpis">
       <div><span class="label">Ingresos</span><span id="k-in" class="num"></span></div>
       <div><span class="label">Gastos</span><span id="k-out" class="num"></span></div>
       <div><span class="label">Ahorro</span><span id="k-net" class="num"></span></div>
+    </section>
+
+    <section id="fc-sec" hidden>
+      <h2>Previsión de fin de mes</h2>
+      <div id="fc"></div>
     </section>
 
     <section id="budget-sec" hidden>
@@ -150,9 +160,59 @@
     </section>
 
     <section>
+      <h2>Etiquetas</h2>
+      <ul id="tag-list" class="cats"></ul>
+      <form id="tag-add" class="inline">
+        <input name="name" required maxlength="30" placeholder="Nueva etiqueta">
+        <button class="btn">Añadir</button>
+      </form>
+      <p class="hint">Agrupan movimientos de distintas categorías, como un viaje o una reforma. Filtra por etiqueta en Movimientos para ver su total en todos los meses.</p>
+    </section>
+
+    <section>
+      <h2>Reglas automáticas</h2>
+      <ul id="rule-list" class="list"></ul>
+      <form id="rule-add" class="rule-add">
+        <div class="row">
+          <label>Si el concepto contiene<input name="pattern" required minlength="2" maxlength="60" placeholder="p. ej. netflix" autocomplete="off"></label>
+          <label>Categoría<select name="cat" required></select></label>
+        </div>
+        <button class="btn">Añadir regla</button>
+      </form>
+      <p class="hint">Al escribir el concepto de un movimiento nuevo, la categoría se pone sola. No distingue mayúsculas ni tildes.</p>
+    </section>
+
+    <section>
+      <h2>Plantillas</h2>
+      <ul id="tpl-list" class="list"></ul>
+      <p class="hint">Se crean desde el formulario de un movimiento con «Guardar como plantilla» y aparecen arriba del formulario para rellenarlo de un toque. Si no tienen importe, solo tendrás que escribirlo.</p>
+    </section>
+
+    <section>
       <h2>Movimientos periódicos</h2>
       <ul id="rec-list" class="list"></ul>
       <p class="hint">Se añaden solos en su fecha. Para crear uno, pulsa + y elige «Repetir».</p>
+    </section>
+
+    <section>
+      <h2>Avisos</h2>
+      <form id="alert-form">
+        <div class="row">
+          <label>Avisar si el saldo del mes baja de
+            <span class="inwrap"><input name="bal" inputmode="decimal" placeholder="sin aviso" autocomplete="off"><span class="cur-s">€</span></span>
+          </label>
+          <label>Aviso de presupuestos
+            <select name="pct">
+              <option value="">Desactivado</option>
+              <option value="80">Al llegar al 80 %</option>
+              <option value="90">Al llegar al 90 %</option>
+              <option value="100">Solo al superarlo</option>
+            </select>
+          </label>
+        </div>
+        <button class="btn">Guardar avisos</button>
+      </form>
+      <p class="hint">El saldo del mes es ingresos menos gastos. Los avisos salen arriba en la pantalla principal y como notificación dentro de la app cuando se cruza un límite, también si el gasto lo apunta tu pareja. También avisa si, al ritmo actual, vais a pasaros a final de mes.</p>
     </section>
 
     <section>
@@ -205,14 +265,20 @@
         <button type="button" data-kind="expense" class="on">Gasto</button>
         <button type="button" data-kind="income">Ingreso</button>
       </div>
+      <div id="tpl-chips" class="chips scroll" aria-label="Plantillas" hidden></div>
       <label class="amount-wrap"><span class="sr">Importe</span>
         <input name="amount" required inputmode="decimal" placeholder="0,00" autocomplete="off"
                pattern="^\d{1,7}([.,]\d{1,2})?$" class="amount"><span class="cur">€</span>
       </label>
-      <label>Concepto<input name="desc" required maxlength="120"></label>
+      <label>Concepto<input name="desc" required maxlength="120" autocomplete="off"></label>
       <div class="row">
         <label>Categoría<select name="cat" required></select></label>
         <label><span id="date-label">Fecha</span><input name="date" type="date" required></label>
+      </div>
+      <p id="rule-hint" class="rule-hint" hidden></p>
+      <div class="tags-field">
+        <span class="flabel">Etiquetas</span>
+        <div id="tag-chips" class="chips"></div>
       </div>
 
       <div id="repeat-block">
@@ -246,6 +312,7 @@
       <p id="tx-meta" class="hint"></p>
       <div class="dialog-actions">
         <button type="button" id="tx-delete" class="link danger" hidden>Eliminar</button>
+        <button type="button" id="tx-save-tpl" class="link">Guardar como plantilla</button>
         <span class="spacer"></span>
         <button type="button" id="tx-cancel" class="btn">Cancelar</button>
         <button type="submit" class="btn primary">Guardar</button>
