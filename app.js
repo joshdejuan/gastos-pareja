@@ -703,6 +703,9 @@ async function pickReceipt(input) {
 }
 byId("receipt-input").addEventListener("change", (e) => pickReceipt(e.target));
 byId("receipt-change").addEventListener("change", (e) => pickReceipt(e.target));
+// "Hacer foto": capture="environment" abre directamente la cámara trasera del móvil
+byId("receipt-camera").addEventListener("change", (e) => pickReceipt(e.target));
+byId("receipt-recamera").addEventListener("change", (e) => pickReceipt(e.target));
 byId("receipt-remove").addEventListener("click", () => {
   if (receipt.url?.startsWith("blob:")) URL.revokeObjectURL(receipt.url);
   receipt.blob = null; receipt.url = null; receipt.removed = !!receipt.path;

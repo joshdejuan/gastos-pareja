@@ -285,11 +285,15 @@
         <div id="receipt-preview" class="receipt-preview" hidden>
           <button type="button" id="receipt-open" class="receipt-thumb" aria-label="Ver la foto del ticket en grande"><img id="receipt-img" alt="Foto del ticket"></button>
           <div class="receipt-actions">
-            <label class="link">Cambiar foto<input type="file" id="receipt-change" accept="image/*" class="sr"></label>
+            <label class="link">📷 Repetir foto<input type="file" id="receipt-recamera" accept="image/*" capture="environment" class="sr"></label>
+            <label class="link">Elegir otra de la galería<input type="file" id="receipt-change" accept="image/*" class="sr"></label>
             <button type="button" id="receipt-remove" class="link danger">Quitar</button>
           </div>
         </div>
-        <label id="receipt-add" class="btn small receipt-add">📷 Añadir foto del ticket<input type="file" id="receipt-input" accept="image/*" class="sr"></label>
+        <div id="receipt-add" class="receipt-add-row">
+          <label class="btn small primary receipt-add">📷 Hacer foto<input type="file" id="receipt-camera" accept="image/*" capture="environment" class="sr"></label>
+          <label class="btn small receipt-add">Galería<input type="file" id="receipt-input" accept="image/*" class="sr"></label>
+        </div>
         <p id="receipt-status" class="hint" hidden></p>
       </div>
 
