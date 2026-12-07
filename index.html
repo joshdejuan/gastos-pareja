@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta http-equiv="Content-Security-Policy"
-        content="default-src 'self'; script-src 'self' https://cdn.jsdelivr.net; connect-src 'self' https://*.supabase.co wss://*.supabase.co https://cdn.jsdelivr.net; style-src 'self'; img-src 'self' data:; manifest-src 'self'; base-uri 'none'; form-action 'none'">
+        content="default-src 'self'; script-src 'self' https://cdn.jsdelivr.net; connect-src 'self' https://*.supabase.co wss://*.supabase.co https://cdn.jsdelivr.net; style-src 'self'; img-src 'self' data: blob: https://*.supabase.co; manifest-src 'self'; base-uri 'none'; form-action 'none'">
   <meta name="referrer" content="no-referrer">
   <meta name="theme-color" id="tc-light" content="#eaeaea" media="(prefers-color-scheme: light)">
   <meta name="theme-color" id="tc-dark" content="#252a34" media="(prefers-color-scheme: dark)">
@@ -280,6 +280,18 @@
         <span class="flabel">Etiquetas</span>
         <div id="tag-chips" class="chips"></div>
       </div>
+      <div id="receipt-field" class="receipt-field">
+        <span class="flabel">Ticket</span>
+        <div id="receipt-preview" class="receipt-preview" hidden>
+          <button type="button" id="receipt-open" class="receipt-thumb" aria-label="Ver la foto del ticket en grande"><img id="receipt-img" alt="Foto del ticket"></button>
+          <div class="receipt-actions">
+            <label class="link">Cambiar foto<input type="file" id="receipt-change" accept="image/*" class="sr"></label>
+            <button type="button" id="receipt-remove" class="link danger">Quitar</button>
+          </div>
+        </div>
+        <label id="receipt-add" class="btn small receipt-add">📷 Añadir foto del ticket<input type="file" id="receipt-input" accept="image/*" class="sr"></label>
+        <p id="receipt-status" class="hint" hidden></p>
+      </div>
 
       <div id="repeat-block">
         <label>Repetir
@@ -318,6 +330,11 @@
         <button type="submit" class="btn primary">Guardar</button>
       </div>
     </form>
+  </dialog>
+
+  <dialog id="img-dialog" class="img-dialog" aria-label="Foto del ticket">
+    <img id="img-full" alt="Foto del ticket">
+    <div class="img-actions"><a id="img-download" class="btn small" target="_blank" rel="noopener">Abrir original</a><button type="button" id="img-close" class="btn small">Cerrar</button></div>
   </dialog>
 
   <div id="tip" class="tip" role="tooltip" hidden></div>

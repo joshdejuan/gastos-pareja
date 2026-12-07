@@ -324,7 +324,7 @@ async function refresh() {
   $("#m-label").textContent = cap(monthFmt.format(S.month));
   const from = iso(S.month), to = iso(addMonths(S.month, 1));
   const [tx, trend, prev, rec] = await Promise.all([
-    sb.from("transactions").select("id, kind, category_id, amount_cents, description, spent_on, recurring_id, created_by, tag_ids")
+    sb.from("transactions").select("id, kind, category_id, amount_cents, description, spent_on, recurring_id, created_by, tag_ids, receipt_path")
       .in("kind", ["expense", "income"])
       .gte("spent_on", from).lt("spent_on", to).order("spent_on", { ascending: false }).order("created_at", { ascending: false }),
     sb.rpc("month_totals", { p_end: from, p_months: 12 }),
@@ -606,7 +606,7 @@ function txRow(t, withYear) {
     el("div", { className: "main" },
       el("div", { className: "t", textContent: t.description }),
       el("div", { className: "s" }, c ? el("span", { className: "dot", style: { background: col(c.color) } }) : null,
-        el("span", { textContent: meta + (t.recurring_id ? " · ↻" : "") }),
+        el("span", { textContent: meta + (t.recurring_id ? " · ↻" : "") + (t.receipt_path ? " · 🧾" : "") }),
         ...tags.map((g) => el("span", { className: "tagpill" }, el("i", { style: { background: col(g.color) } }), g.name)))),
     el("span", { className: t.kind === "income" ? "a in" : "a", textContent: (t.kind === "income" ? "+" : "−") + fmt(t.amount_cents) }));
 }
@@ -634,7 +634,7 @@ async function runSearch() {
   const tagId = isTagFilter() ? S.fcat.slice(4) : null;
   if (!clean && !tagId) { renderList(); return; }
   const stamp = `${clean}|${S.fcat}`;
-  let query = sb.from("transactions").select("id, kind, category_id, amount_cents, description, spent_on, recurring_id, created_by, tag_ids")
+  let query = sb.from("transactions").select("id, kind, category_id, amount_cents, description, spent_on, recurring_id, created_by, tag_ids, receipt_path")
     .in("kind", ["expense", "income"])
     .order("spent_on", { ascending: false }).order("created_at", { ascending: false }).limit(tagId && !clean ? 500 : 100);
   if (clean) query = query.ilike("description", `%${clean}%`);
@@ -655,6 +655,79 @@ async function runSearch() {
 // ---------- formulario de movimiento ----------
 const dlg = byId("tx-dialog"), f = byId("tx-form");
 let editing = null, kind = "expense", selTags = new Set(), catTouched = false, ruleUsed = null;
+// ticket: path = foto ya guardada; blob = foto nueva (comprimida); removed = quitar la guardada
+let receipt = { path: null, blob: null, url: null, removed: false };
+
+// ---------- fotos de tickets ----------
+const TICKETS = sb.storage.from("tickets");
+// Reduce la foto a 1600 px como máximo y JPEG ~78 %: unos 200-400 KB en vez de 3-5 MB
+function compressImage(file) {
+  return new Promise((resolve, reject) => {
+    if (!file.type.startsWith("image/") && !/\.(heic|heif|jpe?g|png|webp)$/i.test(file.name)) return reject(new Error("Elige una imagen"));
+    const src = URL.createObjectURL(file), img = new Image();
+    img.onload = () => {
+      const max = 1600, k = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
+      const c = document.createElement("canvas");
+      c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k);
+      const ctx = c.getContext("2d"); ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, c.width, c.height);
+      ctx.drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(src);
+      c.toBlob((b) => b ? resolve(b) : reject(new Error("No se pudo procesar la foto")), "image/jpeg", 0.78);
+    };
+    img.onerror = () => { URL.revokeObjectURL(src); reject(new Error("Este formato de foto no es compatible. Prueba a hacer la foto desde la app o con una captura.")); };
+    img.src = src;
+  });
+}
+async function signedUrl(path) {
+  const { data, error } = await TICKETS.createSignedUrl(path, 3600);
+  if (error) throw error;
+  return data.signedUrl;
+}
+function setReceiptUI() {
+  const has = !!(receipt.blob || (receipt.path && !receipt.removed));
+  byId("receipt-preview").hidden = !has;
+  byId("receipt-add").hidden = has;
+  if (has && receipt.url) byId("receipt-img").src = receipt.url;
+}
+async function pickReceipt(input) {
+  const file = input.files?.[0]; input.value = "";
+  if (!file) return;
+  const st = byId("receipt-status"); st.hidden = false; st.textContent = "Preparando la foto…";
+  try {
+    const blob = await compressImage(file);
+    if (receipt.url?.startsWith("blob:")) URL.revokeObjectURL(receipt.url);
+    receipt.blob = blob; receipt.url = URL.createObjectURL(blob);
+    st.textContent = `Foto lista (${Math.round(blob.size / 1024)} KB). Se subirá al guardar.`;
+    setReceiptUI();
+  } catch (e) { st.textContent = ""; st.hidden = true; toast(friendly(e)); }
+}
+byId("receipt-input").addEventListener("change", (e) => pickReceipt(e.target));
+byId("receipt-change").addEventListener("change", (e) => pickReceipt(e.target));
+byId("receipt-remove").addEventListener("click", () => {
+  if (receipt.url?.startsWith("blob:")) URL.revokeObjectURL(receipt.url);
+  receipt.blob = null; receipt.url = null; receipt.removed = !!receipt.path;
+  byId("receipt-status").hidden = !receipt.removed;
+  byId("receipt-status").textContent = receipt.removed ? "La foto se quitará al guardar." : "";
+  setReceiptUI();
+});
+const imgDlg = byId("img-dialog");
+byId("receipt-open").addEventListener("click", () => openImage(receipt.url));
+byId("img-close").addEventListener("click", () => imgDlg.close());
+imgDlg.addEventListener("click", (e) => { if (e.target === imgDlg) imgDlg.close(); });
+function openImage(url) {
+  if (!url) return;
+  byId("img-full").src = url; byId("img-download").href = url;
+  imgDlg.showModal();
+}
+// Sube la foto nueva (si hay) y devuelve la ruta; borra del almacén las fotos que ya no se usan
+async function uploadReceipt() {
+  if (!receipt.blob) return null;
+  const path = `${S.household.id}/${crypto.randomUUID()}.jpg`;
+  const { error } = await TICKETS.upload(path, receipt.blob, { contentType: "image/jpeg", upsert: false });
+  if (error) throw new Error("No se pudo subir la foto: " + friendly(error));
+  return path;
+}
+const removeFile = (path) => path ? TICKETS.remove([path]).catch(() => {}) : Promise.resolve();
 
 function setKind(k) {
   kind = k;
@@ -762,6 +835,7 @@ function updateRepeatUI() {
   const v = f.repeat.value;
   byId("repeat-custom").hidden = v !== "custom";
   byId("repeat-end").hidden = !v;
+  byId("receipt-field").hidden = !!v;
   byId("end-date-wrap").hidden = f.endmode.value !== "date";
   byId("end-count-wrap").hidden = f.endmode.value !== "count";
   byId("date-label").textContent = v ? "Primera vez" : "Fecha";
@@ -784,6 +858,16 @@ function updateRepeatUI() {
 function openTx(t = null) {
   editing = t; f.reset();
   selTags = new Set((t?.tag_ids || []).filter(tagOf)); catTouched = !!t; ruleUsed = null;
+  if (receipt.url?.startsWith("blob:")) URL.revokeObjectURL(receipt.url);
+  receipt = { path: t?.receipt_path || null, blob: null, url: null, removed: false };
+  byId("receipt-status").hidden = true; byId("receipt-img").removeAttribute("src");
+  setReceiptUI();
+  if (receipt.path) {
+    const p = receipt.path;
+    byId("receipt-status").hidden = false; byId("receipt-status").textContent = "Cargando la foto…";
+    signedUrl(p).then((u) => { if (receipt.path === p && !receipt.blob) { receipt.url = u; setReceiptUI(); byId("receipt-status").hidden = true; } })
+      .catch(() => { byId("receipt-status").textContent = "No se pudo cargar la foto."; });
+  }
   setKind(t?.kind ?? "expense");
   if (t) {
     f.amount.value = centsToInput(t.amount_cents); f.desc.value = t.description; f.cat.value = t.category_id;
@@ -813,8 +897,14 @@ f.addEventListener("submit", (e) => {
   const spec = editing ? null : repeatSpec();
   if (spec?.end && spec.end < f.date.value) return toast("La fecha final es anterior a la primera");
   busy(f, async () => {
+    const newPath = spec ? null : await uploadReceipt();
+    const oldPath = editing?.receipt_path || null;          // se guarda antes de actualizar
     if (editing) {
-      check(await sb.from("transactions").update({ ...row, spent_on: f.date.value }).eq("id", editing.id));
+      const upd = { ...row, spent_on: f.date.value };
+      if (newPath) upd.receipt_path = newPath; else if (receipt.removed) upd.receipt_path = null;
+      const { error } = await sb.from("transactions").update(upd).eq("id", editing.id);
+      if (error) { await removeFile(newPath); throw error; }
+      if ((newPath || receipt.removed) && oldPath && oldPath !== newPath) await removeFile(oldPath);
       toast("Cambios guardados");
     } else if (spec) {
       check(await sb.from("recurring").insert({ ...row, paid_by: S.user.id, household_id: S.household.id, kind,
@@ -822,8 +912,9 @@ f.addEventListener("submit", (e) => {
       check(await sb.rpc("run_recurring"));
       toast(`Guardado · ${freqLabel(spec.freq, spec.every).toLowerCase()}`);
     } else {
-      check(await sb.from("transactions").insert({ ...row, paid_by: S.user.id, household_id: S.household.id, kind, spent_on: f.date.value }));
-      toast(kind === "income" ? "Ingreso guardado" : "Gasto guardado");
+      const { error } = await sb.from("transactions").insert({ ...row, paid_by: S.user.id, household_id: S.household.id, kind, spent_on: f.date.value, receipt_path: newPath });
+      if (error) { await removeFile(newPath); throw error; }
+      toast((kind === "income" ? "Ingreso guardado" : "Gasto guardado") + (newPath ? " con su ticket" : ""));
     }
     dlg.close();
     S.month = firstOfMonth(parseDate(f.date.value));
@@ -833,7 +924,12 @@ f.addEventListener("submit", (e) => {
 
 byId("tx-delete").addEventListener("click", () => {
   if (!editing || !confirm(`¿Eliminar «${editing.description}»?`)) return;
-  busy(f, async () => { check(await sb.from("transactions").delete().eq("id", editing.id)); dlg.close(); toast("Eliminado"); refresh(); });
+  const oldPath = editing.receipt_path;
+  busy(f, async () => {
+    check(await sb.from("transactions").delete().eq("id", editing.id));
+    await removeFile(oldPath);
+    dlg.close(); toast("Eliminado"); refresh();
+  });
 });
 
 // ---------- Face ID / huella (passkeys) ----------
@@ -1205,10 +1301,10 @@ async function renderPasskeys() {
 function exportCsv() {
   const esc = (v) => { let s = String(v ?? ""); if (/^[=+\-@\t\r]/.test(s)) s = "'" + s; return `"${s.replace(/"/g, '""')}"`; };
   const kindName = { expense: "Gasto", income: "Ingreso" };
-  const rows = [["Fecha", "Tipo", "Concepto", "Categoría", "Etiquetas", "Importe", "Añadido por"]]
+  const rows = [["Fecha", "Tipo", "Concepto", "Categoría", "Etiquetas", "Importe", "Añadido por", "Ticket"]]
     .concat((S.tx || []).map((t) => [t.spent_on, kindName[t.kind], t.description, catOf(t.category_id)?.name ?? "",
       (t.tag_ids || []).map(tagOf).filter(Boolean).map((g) => g.name).join(", "),
-      (t.amount_cents / 100).toFixed(2).replace(".", ","), nameOf(t.created_by)]));
+      (t.amount_cents / 100).toFixed(2).replace(".", ","), nameOf(t.created_by), t.receipt_path ? "sí" : ""]));
   const csv = "﻿" + rows.map((r) => r.map(esc).join(";")).join("\r\n");
   const a = el("a", { href: URL.createObjectURL(new Blob([csv], { type: "text/csv" })), download: `movimientos-${iso(S.month).slice(0, 7)}.csv` });
   a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);

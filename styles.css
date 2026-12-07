@@ -327,3 +327,17 @@ input[type="search"]::-webkit-search-cancel-button { filter: grayscale(1); }
 .swatch-custom.on { border-color: var(--text); }
 .swatch-custom input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; padding: 0; opacity: 0; cursor: pointer; border: 0; }
 .swatches .sw-hint { font-size: .72rem; color: var(--muted); }
+
+/* foto del ticket */
+.receipt-field { margin: -2px 0 14px; }
+.receipt-add { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+.receipt-preview { display: flex; gap: 14px; align-items: center; }
+.receipt-thumb { width: 72px; height: 96px; padding: 0; border-radius: 12px; overflow: hidden; cursor: zoom-in; flex: none;
+  border: 1px solid var(--glass-edge); background: var(--track); }
+.receipt-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.receipt-actions { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+.receipt-actions label.link { cursor: pointer; }
+.img-dialog { width: min(720px, 96vw); max-height: 94vh; padding: 12px; border-radius: 22px; background: var(--glass-strong); margin: auto; }
+.img-dialog img { display: block; max-width: 100%; max-height: calc(94vh - 80px); margin: 0 auto; border-radius: 12px; object-fit: contain; }
+.img-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 10px; }
+.img-actions a { text-decoration: none; }
