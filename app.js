@@ -1029,11 +1029,48 @@ function renderTemplates() {
         el("div", { className: "s" }, c ? el("span", { className: "dot", style: { background: col(c.color) } }) : null,
           el("span", { textContent: c?.name ?? "—" }),
           ...tags.map((g) => el("span", { className: "tagpill" }, el("i", { style: { background: col(g.color) } }), g.name)))),
-      el("button", { className: "link danger", textContent: "Eliminar", onclick: async () => {
-        const { error } = await sb.from("templates").delete().eq("id", t.id);
-        if (error) return toast(friendly(error)); await loadRefs(); renderTemplates();
-      } }));
+      el("div", { className: "rec-actions" },
+        el("button", { className: "link", textContent: "Editar", onclick: (e) => e.target.closest("li").replaceWith(tplEditRow(t)) }),
+        el("button", { className: "link danger", textContent: "Eliminar", onclick: async () => {
+          if (!confirm(`¿Eliminar la plantilla «${t.description}»?`)) return;
+          const { error } = await sb.from("templates").delete().eq("id", t.id);
+          if (error) return toast(friendly(error)); await loadRefs(); renderTemplates();
+        } })));
   }));
+}
+function tplEditRow(t) {
+  const form = el("form", { className: "rec-edit" });
+  const desc = el("input", { value: t.description, maxLength: 120, required: true, aria: { label: "Concepto" } });
+  const amt = el("input", { value: t.amount_cents ? centsToInput(t.amount_cents) : "", inputMode: "decimal", placeholder: "libre", aria: { label: "Importe (opcional)" } });
+  const cats = S.categories.filter((c) => c.kind === t.kind && (!c.archived || c.id === t.category_id));
+  const cat = el("select", { required: true, aria: { label: "Categoría" } }, ...cats.map((c) => el("option", { value: c.id, textContent: c.name })));
+  cat.value = t.category_id;
+  const sel = new Set((t.tag_ids || []).filter(tagOf));
+  const chips = el("div", { className: "chips" });
+  const drawChips = () => chips.replaceChildren(...(S.tags.length ? S.tags.map((g) => el("button", {
+    type: "button", className: "chip" + (sel.has(g.id) ? " on" : ""), aria: { pressed: sel.has(g.id) },
+    onclick: () => { sel.has(g.id) ? sel.delete(g.id) : sel.add(g.id); drawChips(); } },
+    el("i", { style: { background: col(g.color) } }), g.name)) : [el("span", { className: "hint", textContent: "No hay etiquetas (puedes crearlas más arriba)" })]));
+  drawChips();
+  form.append(
+    el("label", {}, "Concepto", desc),
+    el("div", { className: "row" }, el("label", {}, "Importe (€, opcional)", amt), el("label", {}, "Categoría", cat)),
+    el("div", { className: "tags-field" }, el("span", { className: "flabel", textContent: "Etiquetas" }), chips),
+    el("p", { className: "hint", textContent: `Plantilla de ${t.kind === "income" ? "ingreso" : "gasto"}. Deja el importe vacío para escribirlo cada vez.` }),
+    el("div", { className: "dialog-actions" }, el("span", { className: "spacer" }),
+      el("button", { type: "button", className: "btn", textContent: "Cancelar", onclick: () => renderTemplates() }),
+      el("button", { className: "btn primary", textContent: "Guardar" })));
+  form.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const raw = amt.value.trim(), cents = raw ? parseCents(raw) : null;
+    if (raw && !cents) return toast("Importe no válido");
+    if (!desc.value.trim()) return toast("Escribe el concepto");
+    busy(form, async () => {
+      check(await sb.from("templates").update({ description: desc.value.trim(), amount_cents: cents, category_id: cat.value, tag_ids: [...sel] }).eq("id", t.id));
+      await loadRefs(); renderTemplates(); toast("Plantilla actualizada");
+    });
+  });
+  return el("li", { className: "editing" }, form);
 }
 
 let openSwatch = null;
@@ -1074,13 +1111,18 @@ function renderCats() {
         c.archived = true; renderCats();
       } })));
     if (openSwatch === c.id) {
-      items.push(el("li", { className: "swatches" }, ...PALETTE.map((p) =>
-        el("button", { className: p === c.color ? "on" : "", style: { background: col(p) }, aria: { label: `Color ${p}` },
-          onclick: async () => {
-            const { error } = await sb.from("categories").update({ color: p }).eq("id", c.id);
-            if (error) return toast(friendly(error));
-            c.color = p; openSwatch = null; renderCats();
-          } }))));
+      const setColor = async (p) => {
+        const { error } = await sb.from("categories").update({ color: p }).eq("id", c.id);
+        if (error) return toast(friendly(error));
+        c.color = p; openSwatch = null; renderCats();
+      };
+      const isCustom = !PALETTE.includes(c.color.toLowerCase());
+      const picker = el("input", { type: "color", value: c.color.toLowerCase(), aria: { label: `Color personalizado para ${c.name}` } });
+      picker.addEventListener("change", () => setColor(picker.value.toLowerCase()));
+      items.push(el("li", { className: "swatches" },
+        ...PALETTE.map((p) => el("button", { className: p === c.color ? "on" : "", style: { background: col(p) }, aria: { label: `Color ${p}` }, onclick: () => setColor(p) })),
+        el("label", { className: "swatch-custom" + (isCustom ? " on" : ""), title: "Elegir cualquier color",
+          style: isCustom ? { background: c.color } : {} }, picker)));
     }
   }
   list.replaceChildren(...(items.length ? items : [el("li", { className: "muted", textContent: "No hay categorías" })]));

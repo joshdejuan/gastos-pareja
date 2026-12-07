@@ -319,3 +319,11 @@ input[type="search"]::-webkit-search-cancel-button { filter: grayscale(1); }
 .rule-add .btn, #alert-form .btn { margin-top: 2px; }
 .dialog-actions #tx-save-tpl { font-size: .8rem; }
 @media (max-width: 420px) { .dialog-actions { flex-wrap: wrap; } .dialog-actions .spacer { flex-basis: 100%; height: 0; } .fc-head { gap: 20px; } }
+
+/* color personalizado de categoría */
+.swatches { align-items: center; flex-wrap: wrap; }
+.swatch-custom { position: relative; width: 22px; height: 22px; border-radius: 50%; cursor: pointer; flex: none; margin: 0;
+  border: 2px solid transparent; background: conic-gradient(#ff2e63, #eda100, #1baf7a, #08d9d6, #2a78d6, #6250d6, #e87ba4, #ff2e63); }
+.swatch-custom.on { border-color: var(--text); }
+.swatch-custom input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; padding: 0; opacity: 0; cursor: pointer; border: 0; }
+.swatches .sw-hint { font-size: .72rem; color: var(--muted); }
