@@ -1230,7 +1230,7 @@ function renderCats() {
 async function renderRecurring() {
   const list = $("#rec-list"); if (!list) return;
   const { data: rows, error } = await sb.from("recurring")
-    .select("id, kind, category_id, amount_cents, description, frequency, interval_count, start_date, end_date, next_date, active, created_by").order("created_at");
+    .select("id, kind, category_id, amount_cents, description, frequency, interval_count, start_date, end_date, next_date, active, created_by, tag_ids").order("created_at");
   if (error) return toast(friendly(error));
   if (S.view !== "settings") return;
   if (!rows.length) { list.replaceChildren(el("li", { className: "empty", textContent: "No tenéis movimientos periódicos" })); return; }
@@ -1264,10 +1264,24 @@ function recEditRow(r) {
   const desc = el("input", { value: r.description, maxLength: 120, required: true, aria: { label: "Concepto" } });
   const amt = el("input", { value: centsToInput(r.amount_cents), inputMode: "decimal", required: true, aria: { label: "Importe" } });
   const end = el("input", { type: "date", value: r.end_date || "", min: r.start_date, aria: { label: "Último día (opcional)" } });
+  const cats = S.categories.filter((c) => c.kind === r.kind && (!c.archived || c.id === r.category_id));
+  const cat = el("select", { required: true, aria: { label: "Categoría" } }, ...cats.map((c) => el("option", { value: c.id, textContent: c.name })));
+  cat.value = r.category_id;
+  const sel = new Set((r.tag_ids || []).filter(tagOf));
+  const chips = el("div", { className: "chips" });
+  const drawChips = () => chips.replaceChildren(...(S.tags.length ? S.tags.map((g) => el("button", {
+    type: "button", className: "chip" + (sel.has(g.id) ? " on" : ""), aria: { pressed: sel.has(g.id) },
+    onclick: () => { sel.has(g.id) ? sel.delete(g.id) : sel.add(g.id); drawChips(); } },
+    el("i", { style: { background: col(g.color) } }), g.name)) : [el("span", { className: "hint", textContent: "No hay etiquetas" })]));
+  drawChips();
+  const past = el("input", { type: "checkbox" });
   form.append(
     el("label", {}, "Concepto", desc),
-    el("div", { className: "row" }, el("label", {}, "Importe (€)", amt), el("label", {}, "Termina (opcional)", end)),
-    el("p", { className: "hint", textContent: "Los cambios se aplican a los próximos movimientos; los ya creados no cambian." }),
+    el("div", { className: "row" }, el("label", {}, "Importe (€)", amt), el("label", {}, "Categoría", cat)),
+    el("label", {}, "Termina (opcional)", end),
+    el("div", { className: "tags-field" }, el("span", { className: "flabel", textContent: "Etiquetas" }), chips),
+    el("label", { className: "check" }, past, el("span", { textContent: "Aplicar también la categoría y las etiquetas a los movimientos ya creados de esta serie" })),
+    el("p", { className: "hint", textContent: "El importe y el concepto se aplican a los próximos movimientos; los ya creados conservan los suyos." }),
     el("div", { className: "dialog-actions" }, el("span", { className: "spacer" }),
       el("button", { type: "button", className: "btn", textContent: "Cancelar", onclick: () => renderRecurring() }),
       el("button", { className: "btn primary", textContent: "Guardar" })));
@@ -1275,8 +1289,15 @@ function recEditRow(r) {
     e.preventDefault();
     const c = parseCents(amt.value); if (!c) return toast("Importe no válido");
     busy(form, async () => {
-      check(await sb.from("recurring").update({ description: desc.value.trim(), amount_cents: c, end_date: end.value || null }).eq("id", r.id));
-      toast("Movimiento periódico actualizado"); renderRecurring();
+      const tags = [...sel].filter(tagOf);
+      check(await sb.from("recurring").update({ description: desc.value.trim(), amount_cents: c, end_date: end.value || null, category_id: cat.value, tag_ids: tags }).eq("id", r.id));
+      let n = 0;
+      if (past.checked) {
+        const { data, error } = await sb.from("transactions").update({ category_id: cat.value, tag_ids: tags }).eq("recurring_id", r.id).select("id");
+        if (error) throw error; n = data.length;
+      }
+      toast(past.checked ? `Serie actualizada y ${n} movimiento${n === 1 ? "" : "s"} ya creado${n === 1 ? "" : "s"}` : "Movimiento periódico actualizado");
+      renderRecurring();
     });
   });
   return el("li", { className: "editing" }, form);
