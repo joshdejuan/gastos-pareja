@@ -261,9 +261,12 @@
   <!-- ===== Formulario de movimiento ===== -->
   <dialog id="tx-dialog">
     <form id="tx-form" method="dialog">
-      <div class="seg" id="tx-kind">
-        <button type="button" data-kind="expense" class="on">Gasto</button>
-        <button type="button" data-kind="income">Ingreso</button>
+      <div class="tx-top">
+        <div class="seg" id="tx-kind">
+          <button type="button" data-kind="expense" class="on">Gasto</button>
+          <button type="button" data-kind="income">Ingreso</button>
+        </div>
+        <button type="button" id="open-import" class="link import-link">🛒 Importar pedido</button>
       </div>
       <div id="tpl-chips" class="chips scroll" aria-label="Plantillas" hidden></div>
       <label class="amount-wrap"><span class="sr">Importe</span>
@@ -334,6 +337,45 @@
         <button type="submit" class="btn primary">Guardar</button>
       </div>
     </form>
+  </dialog>
+
+  <!-- ===== Importar un pedido (Amazon u otra tienda) ===== -->
+  <dialog id="imp-dialog" class="imp-dialog" aria-labelledby="imp-title">
+    <div id="imp-step1">
+      <h2 id="imp-title" class="dlg-title">Importar pedido</h2>
+      <p class="hint">En Amazon abre <b>Mis pedidos → Ver detalles del pedido</b> (o el email de confirmación), selecciona todo, cópialo y pégalo aquí. También puedes subir la <b>factura en PDF</b>. Todo se lee en tu móvil, sin enviarlo a ningún sitio.</p>
+      <textarea id="imp-text" rows="8" placeholder="Pega aquí el pedido…" aria-label="Texto del pedido"></textarea>
+      <div class="imp-actions1">
+        <label class="btn small">📄 Subir factura PDF<input type="file" id="imp-pdf" accept="application/pdf,.pdf" class="sr"></label>
+        <span class="spacer"></span>
+        <button type="button" id="imp-cancel" class="btn small">Cancelar</button>
+        <button type="button" id="imp-parse" class="btn small primary">Analizar</button>
+      </div>
+      <p id="imp-status1" class="hint" hidden></p>
+    </div>
+
+    <div id="imp-step2" hidden>
+      <h2 class="dlg-title" id="imp-head">Revisa el pedido</h2>
+      <div class="row">
+        <label>Fecha<input type="date" id="imp-date" required></label>
+        <label>Total pagado (€)<input id="imp-total" inputmode="decimal" required></label>
+      </div>
+      <ul id="imp-items" class="imp-items"></ul>
+      <button type="button" id="imp-add" class="link">+ Añadir línea</button>
+      <p id="imp-sum" class="preview"></p>
+      <fieldset class="imp-opts">
+        <label class="check"><input type="radio" name="imp-mode" value="cat" checked><span>Un movimiento por categoría</span></label>
+        <label class="check"><input type="radio" name="imp-mode" value="item"><span>Un movimiento por artículo</span></label>
+        <label class="check"><input type="checkbox" id="imp-tag-on" checked><span>Etiquetar como</span><input id="imp-tag" value="Amazon" maxlength="30" class="imp-tag" aria-label="Nombre de la etiqueta"></label>
+      </fieldset>
+      <ul id="imp-preview" class="imp-preview"></ul>
+      <div class="dialog-actions">
+        <button type="button" id="imp-back" class="link">‹ Volver</button>
+        <span class="spacer"></span>
+        <button type="button" id="imp-cancel2" class="btn">Cancelar</button>
+        <button type="button" id="imp-save" class="btn primary">Crear movimientos</button>
+      </div>
+    </div>
   </dialog>
 
   <dialog id="img-dialog" class="img-dialog" aria-label="Foto del ticket">

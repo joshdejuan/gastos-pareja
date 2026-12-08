@@ -1,5 +1,6 @@
 import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.2/+esm";
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from "./config.js";
+import { parseOrderText, distribute, suggestCategory, pdfToText } from "./pedido.js";
 
 // Se lee la dirección ANTES de crear el cliente, porque supabase-js limpia el enlace al procesarlo
 const URLH = new URLSearchParams(location.hash.slice(1)), URLQ = new URLSearchParams(location.search);
@@ -885,6 +886,7 @@ function openTx(t = null) {
   byId("repeat-block").hidden = !!t;
   byId("tx-delete").hidden = !t;
   byId("tx-save-tpl").hidden = !!t;
+  byId("open-import").hidden = !!t;
   renderTplChips(); renderTagChips(); updateRuleHint();
   updateRepeatUI();
   dlg.showModal();
@@ -932,6 +934,135 @@ byId("tx-delete").addEventListener("click", () => {
     check(await sb.from("transactions").delete().eq("id", editing.id));
     await removeFile(oldPath);
     dlg.close(); toast("Eliminado"); refresh();
+  });
+});
+
+// ---------- importar un pedido (Amazon u otra tienda) y repartirlo por categorías ----------
+const imp = { dlg: byId("imp-dialog"), items: [], orderNo: null };
+byId("open-import").addEventListener("click", () => {
+  dlg.close();
+  byId("imp-step1").hidden = false; byId("imp-step2").hidden = true;
+  byId("imp-text").value = ""; byId("imp-status1").hidden = true;
+  imp.dlg.showModal(); byId("imp-text").focus();
+});
+["imp-cancel", "imp-cancel2"].forEach((id) => byId(id).addEventListener("click", () => imp.dlg.close()));
+byId("imp-back").addEventListener("click", () => { byId("imp-step2").hidden = true; byId("imp-step1").hidden = false; });
+byId("imp-pdf").addEventListener("change", async (e) => {
+  const file = e.target.files?.[0]; e.target.value = "";
+  if (!file) return;
+  const st = byId("imp-status1"); st.hidden = false; st.textContent = "Leyendo el PDF…";
+  try {
+    const text = await pdfToText(file);
+    if (!text.trim()) throw new Error("El PDF no tiene texto (¿es una foto escaneada?). Prueba a pegar el texto del pedido.");
+    byId("imp-text").value = text; st.textContent = "PDF leído. Revisa y pulsa «Analizar».";
+    analyzeOrder();
+  } catch (err) { st.textContent = ""; st.hidden = true; toast(friendly(err)); }
+});
+byId("imp-parse").addEventListener("click", analyzeOrder);
+
+function analyzeOrder() {
+  const text = byId("imp-text").value;
+  if (!text.trim()) return toast("Pega primero el texto del pedido");
+  const r = parseOrderText(text);
+  if (!r.items.length) return toast("No he encontrado artículos con precio. Prueba a copiar la página «Detalles del pedido» completa o sube la factura en PDF.");
+  imp.orderNo = r.orderNo; imp.parsed = r;
+  imp.items = r.items.map((it) => { const s = suggestCategory(it.title, S.categories, matchRule); return { title: it.title, cents: it.cents, qty: it.qty, cat: s.id, why: s.why }; });
+  byId("imp-date").value = r.date || iso(new Date());
+  byId("imp-total").value = centsToInput(r.total ?? (r.itemsSum + r.shipping - r.discount));
+  byId("imp-head").textContent = `Revisa el pedido${r.orderNo ? ` ${r.orderNo}` : ""}`;
+  byId("imp-step1").hidden = true; byId("imp-step2").hidden = false;
+  drawImpItems();
+}
+function drawImpItems() {
+  const cats = S.categories.filter((c) => c.kind === "expense" && !c.archived);
+  byId("imp-items").replaceChildren(...imp.items.map((it, k) => {
+    const t = el("input", { value: it.title, maxLength: 110, aria: { label: "Artículo" } });
+    t.addEventListener("input", () => { it.title = t.value; drawImpPreview(); });
+    const a = el("input", { value: centsToInput(it.cents), inputMode: "decimal", className: "imp-amt", aria: { label: "Precio" } });
+    a.addEventListener("change", () => { const c = parseCents(a.value); if (!c) { toast("Precio no válido"); a.value = centsToInput(it.cents); return; } it.cents = c; drawImpPreview(); });
+    const sel = el("select", { aria: { label: "Categoría" } }, ...cats.map((c) => el("option", { value: c.id, textContent: c.name })));
+    sel.value = it.cat || "";
+    sel.addEventListener("change", () => { it.cat = sel.value; it.why = "elegida por ti"; drawImpItems(); });
+    const c = catOf(it.cat);
+    return el("li", {},
+      el("div", { className: "imp-row1" }, t, el("button", { type: "button", className: "x", textContent: "×", title: "Quitar línea", aria: { label: `Quitar ${it.title}` }, onclick: () => { imp.items.splice(k, 1); drawImpItems(); } })),
+      el("div", { className: "imp-row2" },
+        c ? el("span", { className: "dot", style: { background: col(c.color) } }) : null, sel, a, el("span", { className: "cur-s", textContent: "€" })),
+      it.qty > 1 || it.why ? el("div", { className: "s", textContent: [it.qty > 1 ? `${it.qty} unidades` : null, it.why ? `categoría: ${it.why}` : null].filter(Boolean).join(" · ") }) : null);
+  }));
+  drawImpPreview();
+}
+byId("imp-add").addEventListener("click", () => {
+  imp.items.push({ title: "", cents: 100, qty: 1, cat: suggestCategory("", S.categories).id, why: null });
+  drawImpItems(); byId("imp-items").lastElementChild?.querySelector("input")?.focus();
+});
+["imp-total", "imp-tag", "imp-tag-on"].forEach((id) => byId(id).addEventListener("input", drawImpPreview));
+document.querySelectorAll("input[name=imp-mode]").forEach((r) => r.addEventListener("change", drawImpPreview));
+
+// Calcula los movimientos que se van a crear (con envío y descuentos repartidos para cuadrar con el total)
+function importPlan() {
+  const total = parseCents(byId("imp-total").value);
+  const items = imp.items.filter((it) => it.cents > 0 && it.cat);
+  if (!total || !items.length) return { total, rows: [], items };
+  const fin = distribute(items.map((it) => it.cents), total);
+  const byItem = items.map((it, k) => ({ ...it, final: fin[k] }));
+  const perItem = document.querySelector("input[name=imp-mode]:checked").value === "item";
+  const pre = imp.orderNo ? "Amazon" : "Pedido";
+  let rows;
+  if (perItem) rows = byItem.map((it) => ({ cat: it.cat, cents: it.final, desc: `${pre}: ${it.title || "artículo"}`.slice(0, 120) }));
+  else {
+    const g = new Map();
+    byItem.forEach((it) => { const x = g.get(it.cat) || { cat: it.cat, cents: 0, titles: [] }; x.cents += it.final; x.titles.push(it.title || "artículo"); g.set(it.cat, x); });
+    const short = (t) => t.length <= 32 ? t : t.slice(0, 32).replace(/[\s,;:-]+\S*$/, "") + "…";
+    rows = [...g.values()].map((x) => ({ cat: x.cat, cents: x.cents,
+      desc: (x.titles.length === 1 ? `${pre}: ${x.titles[0]}` : `${pre} (${x.titles.length}): ${x.titles.map(short).join(", ")}`).slice(0, 120) }));
+  }
+  return { total, rows: rows.filter((r) => r.cents > 0), items, sum: items.reduce((s, it) => s + it.cents, 0) };
+}
+function drawImpPreview() {
+  const p = importPlan(), r = imp.parsed || {};
+  const sumEl = byId("imp-sum");
+  if (!p.total) { sumEl.textContent = "Escribe el total pagado."; byId("imp-preview").replaceChildren(); byId("imp-save").disabled = true; return; }
+  const diff = p.total - (p.sum || 0);
+  const parts = [`Artículos: ${fmt(p.sum || 0)}`];
+  if (r.shipping) parts.push(`envío ${fmt(r.shipping)}`);
+  if (r.discount) parts.push(`descuentos −${fmt(r.discount)}`);
+  let msg = parts.join(" · ") + ` · total pagado ${fmt(p.total)}.`;
+  if (Math.abs(diff) > 0) msg += ` La diferencia (${diff > 0 ? "+" : "−"}${fmt(Math.abs(diff))}) se reparte entre los artículos según su precio.`;
+  if (p.sum && Math.abs(diff) > p.sum * 0.3) msg += " ⚠ Es una diferencia grande: revisa que no falte o sobre algún artículo.";
+  sumEl.textContent = msg;
+  byId("imp-preview").replaceChildren(...p.rows.map((row) => {
+    const c = catOf(row.cat);
+    return el("li", {}, el("span", { className: "dot", style: { background: col(c?.color) } }),
+      el("span", { className: "nm", textContent: `${c?.name ?? "—"} · ${row.desc}` }), el("b", { textContent: fmt(row.cents) }));
+  }));
+  const n = p.rows.length;
+  byId("imp-save").disabled = !n;
+  byId("imp-save").textContent = n ? `Crear ${n} movimiento${n === 1 ? "" : "s"}` : "Crear movimientos";
+}
+byId("imp-save").addEventListener("click", (e) => {
+  const p = importPlan(), date = byId("imp-date").value;
+  if (!p.rows.length || !date) return toast("Revisa la fecha, el total y los artículos");
+  busy(e.target.closest(".dialog-actions"), async () => {
+    let tagIds = [];
+    if (byId("imp-tag-on").checked && byId("imp-tag").value.trim()) {
+      const name = byId("imp-tag").value.trim();
+      let tag = S.tags.find((g) => norm(g.name) === norm(name));
+      if (!tag) {
+        const used = new Set(S.tags.map((g) => g.color));
+        const color = PALETTE.find((q) => !used.has(q)) ?? PALETTE[S.tags.length % PALETTE.length];
+        tag = check(await sb.from("tags").insert({ household_id: S.household.id, name, color }).select("id, name, color").single());
+        S.tags.push(tag);
+      }
+      tagIds = [tag.id];
+    }
+    check(await sb.from("transactions").insert(p.rows.map((row) => ({
+      household_id: S.household.id, kind: "expense", category_id: row.cat, paid_by: S.user.id,
+      amount_cents: row.cents, description: row.desc, spent_on: date, tag_ids: tagIds }))));
+    imp.dlg.close();
+    toast(`Pedido importado: ${p.rows.length} movimiento${p.rows.length === 1 ? "" : "s"} (${fmt(p.total)})`);
+    S.month = firstOfMonth(parseDate(date));
+    refresh();
   });
 });
 
