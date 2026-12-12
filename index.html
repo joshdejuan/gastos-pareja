@@ -75,7 +75,10 @@
   <template id="tpl-main">
     <header class="top">
       <span class="eyebrow"><span id="h-name"></span> <span id="live" class="live" hidden title="Los cambios de tu pareja aparecen al instante">en directo</span></span>
-      <button id="btn-settings" class="link">Ajustes</button>
+      <span class="top-actions">
+        <button id="btn-edit-home" class="link" title="Reordenar y ocultar las tarjetas">Personalizar</button>
+        <button id="btn-settings" class="link">Ajustes</button>
+      </span>
     </header>
 
     <nav class="month">
@@ -92,48 +95,60 @@
       <span class="note-actions"><button id="pk-yes" class="btn primary small">Activar</button><button id="pk-no" class="link">Ahora no</button></span>
     </p>
 
-    <section id="alerts-sec" class="alerts-sec" hidden aria-live="polite">
-      <h2>Avisos</h2>
-      <ul id="alerts" class="alerts"></ul>
-    </section>
+    <div id="edit-bar" class="edit-bar" hidden>
+      <span>Arrastra <b>⠿</b> para mover las tarjetas, o usa las flechas. El ojo las oculta.</span>
+      <span class="edit-actions"><button id="edit-reset" class="link">Restablecer</button><button id="edit-done" class="btn small primary">Listo</button></span>
+    </div>
 
-    <section class="kpis">
-      <div><span class="label">Ingresos</span><span id="k-in" class="num"></span></div>
-      <div><span class="label">Gastos</span><span id="k-out" class="num"></span></div>
-      <div><span class="label">Ahorro</span><span id="k-net" class="num"></span></div>
-    </section>
+    <div id="widgets" class="widgets">
+      <section data-widget="alerts" data-title="Avisos" id="alerts-sec" class="alerts-sec" hidden aria-live="polite">
+        <h2>Avisos</h2>
+        <ul id="alerts" class="alerts"></ul>
+      </section>
 
-    <section id="fc-sec" hidden>
-      <h2>Previsión de fin de mes</h2>
-      <div id="fc"></div>
-    </section>
+      <section data-widget="kpis" data-title="Resumen del mes" class="kpis">
+        <div><span class="label">Ingresos</span><span id="k-in" class="num"></span></div>
+        <div><span class="label">Gastos</span><span id="k-out" class="num"></span></div>
+        <div><span class="label">Ahorro</span><span id="k-net" class="num"></span></div>
+      </section>
 
-    <section id="budget-sec" hidden>
-      <h2>Presupuestos</h2>
-      <div id="budgets" class="budgets"></div>
-      <p id="budget-total" class="hint"></p>
-    </section>
+      <section data-widget="donut" data-title="Gráfico circular">
+        <h2>Gastos del mes</h2>
+        <div id="donut" class="donut"></div>
+      </section>
 
-    <section>
-      <h2>Gastos por categoría</h2>
-      <div id="chart" class="chart"></div>
-    </section>
+      <section data-widget="forecast" data-title="Previsión de fin de mes" id="fc-sec" hidden>
+        <h2>Previsión de fin de mes</h2>
+        <div id="fc"></div>
+      </section>
 
-    <section>
-      <h2>Evolución · 12 meses</h2>
-      <div class="legend"><span><i class="sw in"></i>Ingresos</span><span><i class="sw out"></i>Gastos</span></div>
-      <div id="trend" class="trend"></div>
-      <ul id="insights" class="insights"></ul>
-    </section>
+      <section data-widget="budgets" data-title="Presupuestos" id="budget-sec" hidden>
+        <h2>Presupuestos</h2>
+        <div id="budgets" class="budgets"></div>
+        <p id="budget-total" class="hint"></p>
+      </section>
 
-    <section>
-      <h2 id="list-title">Movimientos</h2>
-      <div class="filters">
-        <input id="q" type="search" placeholder="Buscar…" title="Busca en todos los meses" autocomplete="off" aria-label="Buscar movimientos">
-        <select id="fcat" aria-label="Filtrar por categoría"><option value="">Todas</option></select>
-      </div>
-      <ul id="m-list" class="list"></ul>
-    </section>
+      <section data-widget="bars" data-title="Gastos por categoría (barras)">
+        <h2>Gastos por categoría</h2>
+        <div id="chart" class="chart"></div>
+      </section>
+
+      <section data-widget="trend" data-title="Evolución 12 meses">
+        <h2>Evolución · 12 meses</h2>
+        <div class="legend"><span><i class="sw in"></i>Ingresos</span><span><i class="sw out"></i>Gastos</span></div>
+        <div id="trend" class="trend"></div>
+        <ul id="insights" class="insights"></ul>
+      </section>
+
+      <section data-widget="list" data-title="Movimientos">
+        <h2 id="list-title">Movimientos</h2>
+        <div class="filters">
+          <input id="q" type="search" placeholder="Buscar…" title="Busca en todos los meses" autocomplete="off" aria-label="Buscar movimientos">
+          <select id="fcat" aria-label="Filtrar por categoría"><option value="">Todas</option></select>
+        </div>
+        <ul id="m-list" class="list"></ul>
+      </section>
+    </div>
 
     <button id="fab" class="fab" aria-label="Añadir movimiento">+</button>
   </template>

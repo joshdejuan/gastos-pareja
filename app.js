@@ -158,7 +158,7 @@ sb.auth.onAuthStateChange((evt, session) => {
 async function route() {
   if (recovering || S.view === "reset") return;     // no tapar la pantalla de nueva contraseña
   if (!S.user) return showAuth();
-  const members = check(await sb.from("household_members").select("user_id, display_name"));
+  const members = check(await sb.from("household_members").select("user_id, display_name, home_layout"));
   if (recovering || S.view === "reset") return;
   if (!members.length) return showOnboard();
   S.members = members;
@@ -282,13 +282,18 @@ function showOnboard() {
 // ---------- pantalla principal ----------
 function showMain() {
   S.view = "main"; mount("tpl-main");
+  editingHome = false; draft = null;
   $("#h-name").textContent = S.household.name;
   $("#live").hidden = !S.live;
   if (S.members.length < 2) { $("#invite-banner").hidden = false; $("#invite-code").textContent = S.household.invite_code; }
   $("#m-prev").addEventListener("click", () => moveMonth(-1));
   $("#m-next").addEventListener("click", () => moveMonth(1));
-  $("#btn-settings").addEventListener("click", showSettings);
+  $("#btn-settings").addEventListener("click", () => { exitEdit(false); showSettings(); });
   $("#fab").addEventListener("click", () => openTx());
+  applyLayout();
+  $("#btn-edit-home").addEventListener("click", () => editingHome ? exitEdit(true) : enterEdit());
+  $("#edit-done").addEventListener("click", () => exitEdit(true));
+  $("#edit-reset").addEventListener("click", () => { draft = { order: [...WIDGETS], hidden: new Set() }; reorderDom(); decorate(); });
 
   // búsqueda y filtro
   const q = $("#q"), fc = $("#fcat");
@@ -318,6 +323,112 @@ function fillCatFilter() {
   if (S.fcat && ![...fc.options].some((o) => o.value === S.fcat)) S.fcat = "";
   fc.value = S.fcat;
 }
+// ---------- widgets de la pantalla de inicio: orden y visibilidad por persona ----------
+const WIDGETS = ["alerts", "kpis", "donut", "forecast", "budgets", "bars", "trend", "list"];
+let editingHome = false, draft = null;
+function myLayout() {
+  const l = S.members.find((m) => m.user_id === S.user.id)?.home_layout || {};
+  const order = (l.order || []).filter((id) => WIDGETS.includes(id));
+  // widgets nuevos (que aún no estaban en el orden guardado) entran en su posición por defecto
+  WIDGETS.forEach((id, di) => {
+    if (order.includes(id)) return;
+    let pos = 0;
+    for (let k = di - 1; k >= 0; k--) { const p = order.indexOf(WIDGETS[k]); if (p >= 0) { pos = p + 1; break; } }
+    order.splice(pos, 0, id);
+  });
+  return { order, hidden: new Set((l.hidden || []).filter((id) => WIDGETS.includes(id))) };
+}
+const wbox = () => $("#widgets");
+const widgetEl = (id) => wbox().querySelector(`[data-widget="${id}"]`);
+function applyLayout() {
+  const box = wbox(); if (!box) return;
+  const L = myLayout();
+  L.order.forEach((id) => box.append(widgetEl(id)));
+  box.querySelectorAll("[data-widget]").forEach((w) => w.classList.toggle("w-off", L.hidden.has(w.dataset.widget)));
+}
+function reorderDom() { draft.order.forEach((id) => wbox().append(widgetEl(id))); }
+function enterEdit() {
+  const L = myLayout();
+  draft = { order: [...L.order], hidden: new Set(L.hidden) };
+  editingHome = true;
+  wbox().classList.add("editing"); $("#edit-bar").hidden = false; $("#fab").hidden = true;
+  $("#btn-edit-home").textContent = "Listo";
+  hideTip();
+  decorate();
+  $("#edit-bar").scrollIntoView({ behavior: "smooth", block: "nearest" });
+}
+async function exitEdit(save) {
+  if (!editingHome) return;
+  editingHome = false;
+  const box = wbox();
+  if (box) {
+    box.classList.remove("editing");
+    box.querySelectorAll(".w-tools").forEach((t) => t.remove());
+    box.querySelectorAll("[data-widget]").forEach((w) => w.classList.remove("w-off-edit", "dragging"));
+    $("#edit-bar").hidden = true; $("#fab").hidden = false; $("#btn-edit-home").textContent = "Personalizar";
+  }
+  if (save && draft) {
+    const layout = { order: draft.order, hidden: [...draft.hidden] };
+    const me = S.members.find((m) => m.user_id === S.user.id);
+    const before = me.home_layout;
+    me.home_layout = layout;
+    applyLayout();
+    const { error } = await sb.from("household_members").update({ home_layout: layout }).eq("user_id", S.user.id);
+    if (error) { me.home_layout = before; applyLayout(); return toast(friendly(error)); }
+    toast("Pantalla de inicio guardada");
+  } else if (box) applyLayout();
+  draft = null;
+}
+function decorate() {
+  const box = wbox();
+  box.querySelectorAll("[data-widget]").forEach((w) => {
+    w.querySelector(".w-tools")?.remove();
+    const id = w.dataset.widget, title = w.dataset.title, off = draft.hidden.has(id);
+    w.classList.remove("w-off"); w.classList.toggle("w-off-edit", off);
+    const handle = el("button", { type: "button", className: "w-handle", textContent: "⠿", title: "Arrastrar", aria: { label: `Mover ${title}` } });
+    handle.addEventListener("pointerdown", (e) => startDrag(e, w, handle));
+    handle.addEventListener("keydown", (e) => { if (e.key === "ArrowUp") { e.preventDefault(); moveW(id, -1); } if (e.key === "ArrowDown") { e.preventDefault(); moveW(id, 1); } });
+    w.prepend(el("div", { className: "w-tools" },
+      handle,
+      el("span", { className: "w-name", textContent: title + (off ? " · oculta" : "") }),
+      el("button", { type: "button", className: "w-btn", textContent: "↑", title: "Subir", aria: { label: `Subir ${title}` }, onclick: () => moveW(id, -1) }),
+      el("button", { type: "button", className: "w-btn", textContent: "↓", title: "Bajar", aria: { label: `Bajar ${title}` }, onclick: () => moveW(id, 1) }),
+      el("button", { type: "button", className: "w-btn eye", textContent: off ? "Mostrar" : "Ocultar", aria: { pressed: off },
+        onclick: () => { off ? draft.hidden.delete(id) : draft.hidden.add(id); decorate(); } })));
+  });
+}
+function moveW(id, d) {
+  const i = draft.order.indexOf(id), j = i + d;
+  if (j < 0 || j >= draft.order.length) return;
+  [draft.order[i], draft.order[j]] = [draft.order[j], draft.order[i]];
+  reorderDom();
+  widgetEl(id).querySelector(d < 0 ? ".w-btn" : ".w-btn + .w-btn")?.focus();
+}
+// Arrastrar con el dedo o el ratón: la tarjeta sigue al puntero y las demás se apartan
+function startDrag(e, w, handle) {
+  e.preventDefault();
+  const box = wbox();
+  handle.setPointerCapture(e.pointerId);
+  w.classList.add("dragging");
+  let startY = e.clientY;
+  const move = (ev) => {
+    const y = ev.clientY;
+    if (y < 70) window.scrollBy(0, -14); else if (y > innerHeight - 70) window.scrollBy(0, 14);
+    const next = w.nextElementSibling, prev = w.previousElementSibling;
+    const before = w.offsetTop;
+    if (next && y > next.getBoundingClientRect().top + next.offsetHeight / 2) box.insertBefore(next, w);
+    else if (prev && y < prev.getBoundingClientRect().top + prev.offsetHeight / 2) box.insertBefore(w, prev);
+    startY += w.offsetTop - before;
+    w.style.transform = `translateY(${y - startY}px)`;
+  };
+  const up = () => {
+    handle.removeEventListener("pointermove", move); handle.removeEventListener("pointerup", up); handle.removeEventListener("pointercancel", up);
+    w.style.transform = ""; w.classList.remove("dragging");
+    draft.order = [...box.querySelectorAll("[data-widget]")].map((x) => x.dataset.widget);
+  };
+  handle.addEventListener("pointermove", move); handle.addEventListener("pointerup", up); handle.addEventListener("pointercancel", up);
+}
+
 function moveMonth(n) { S.month = addMonths(S.month, n); refresh(); }
 
 async function refresh() {
@@ -354,6 +465,7 @@ function renderAll() {
   renderForecast(fc);
   renderBudgets(byCat, fc);
   renderChart(byCat, tOut);
+  renderDonut(byCat, tOut);
   renderTrend();
   renderInsights(byCat, tOut);
   fillCatFilter();
@@ -521,6 +633,68 @@ function renderChart(byCat, total) {
       el("span", { className: "nm", textContent: r.c.name }),
       el("span", { className: "tr" }, el("span", { className: "fl", style: { display: "block", width: `${(r.v / max) * 100}%`, background: col(r.c.color) } })),
       el("span", { className: "v" }, fmt(r.v), el("small", { textContent: `${pct(r.v)} %` })))));
+}
+
+// ---------- gráfico circular de los gastos del mes ----------
+function renderDonut(byCat, total) {
+  const box = $("#donut"); if (!box) return;
+  if (!total) { box.replaceChildren(el("p", { className: "muted", textContent: "Sin gastos este mes" })); return; }
+  let rows = [...byCat].map(([id, v]) => ({ id, c: catOf(id) || { name: "Sin categoría", color: "#a8a29e" }, v })).sort((a, b) => b.v - a.v);
+  if (rows.length > 7) {       // más de 7 porciones no se distinguen: el resto se agrupa
+    const rest = rows.slice(6);
+    rows = rows.slice(0, 6).concat([{ id: "__otras", c: { name: `Otras (${rest.length})`, color: "#8a8f98" }, v: rest.reduce((a, r) => a + r.v, 0) }]);
+  }
+  const R = 70, SW = 26, C = 2 * Math.PI * R, gap = rows.length > 1 ? 2.2 : 0;
+  const pct = (v) => Math.round((v / total) * 100);
+  const center = (main, sub, sub2) => {
+    vText.textContent = main; lText.textContent = sub; l2Text.textContent = sub2 || "";
+  };
+  const vText = svg("text", { class: "d-val", x: 0, y: -4, "text-anchor": "middle" });
+  const lText = svg("text", { class: "d-lab", x: 0, y: 16, "text-anchor": "middle" });
+  const l2Text = svg("text", { class: "d-lab", x: 0, y: 32, "text-anchor": "middle" });
+  const ring = svg("g", { transform: "rotate(-90)" });
+  let off = 0, sel = null;
+  const segs = new Map(), items = new Map();
+  const reset = () => { sel = null; center(fmt0(total), "gastado", `${rows.length === 1 ? "1 categoría" : rows.length + " categorías"}`); segs.forEach((p) => p.classList.remove("on", "dim")); items.forEach((li) => li.classList.remove("on")); };
+  const select = (r) => {
+    sel = r.id;
+    center(fmt(r.v), r.c.name, `${pct(r.v)} %`);
+    segs.forEach((p, id) => { p.classList.toggle("on", id === r.id); p.classList.toggle("dim", id !== r.id); });
+    items.forEach((li, id) => li.classList.toggle("on", id === r.id));
+  };
+  const filterBy = (r) => {
+    if (r.id === "__otras") return;
+    S.fcat = r.id; $("#fcat").value = r.id; renderList();
+    $("#m-list").scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+  for (const r of rows) {
+    const frac = r.v / total, len = Math.max(frac * C - gap, 0.6);
+    const seg = svg("circle", { r: R, cx: 0, cy: 0, fill: "none", stroke: col(r.c.color), "stroke-width": SW,
+      "stroke-dasharray": `${len} ${C - len}`, "stroke-dashoffset": -off, class: "seg", tabindex: "0", role: "button",
+      "aria-label": `${r.c.name}: ${fmt(r.v)}, ${pct(r.v)} %` });
+    seg.addEventListener("pointerenter", (e) => { if (e.pointerType === "mouse") select(r); });
+    seg.addEventListener("focus", () => select(r));
+    seg.addEventListener("click", () => sel === r.id ? filterBy(r) : select(r));     // en el móvil: 1er toque informa, 2º filtra
+    seg.addEventListener("keydown", (e) => { if (e.key === "Enter") filterBy(r); });
+    segs.set(r.id, seg); ring.append(seg);
+    off += frac * C;
+  }
+  const g = svg("svg", { viewBox: "-100 -100 200 200", class: "donut-svg", role: "img",
+    "aria-label": "Gastos del mes por categoría: " + rows.map((r) => `${r.c.name} ${pct(r.v)} %`).join(", ") }, ring, vText, lText, l2Text);
+  g.addEventListener("pointerleave", (e) => { if (e.pointerType === "mouse") reset(); });
+  const legend = el("ul", { className: "donut-legend" }, ...rows.map((r) => {
+    const li = el("li", { tabIndex: 0, onclick: () => sel === r.id ? filterBy(r) : select(r), onkeydown: (e) => e.key === "Enter" && filterBy(r),
+      onpointerenter: (e) => e.pointerType === "mouse" && select(r) },
+      el("span", { className: "dot", style: { background: col(r.c.color) } }),
+      el("span", { className: "nm", textContent: r.c.name }),
+      el("span", { className: "p", textContent: `${pct(r.v)} %` }),
+      el("b", { textContent: fmt0(r.v) }));
+    items.set(r.id, li); return li;
+  }));
+  legend.addEventListener("pointerleave", (e) => { if (e.pointerType === "mouse") reset(); });
+  box.replaceChildren(el("div", { className: "donut-wrap" }, g, legend),
+    el("p", { className: "hint", textContent: "Toca una porción para ver su detalle; vuelve a tocarla para ver sus movimientos." }));
+  reset();
 }
 
 // ---------- evolución 12 meses ----------
@@ -1116,7 +1290,7 @@ function showSettings() {
   nf.dname.value = nameOf(S.user.id);
   nf.addEventListener("submit", (e) => { e.preventDefault(); busy(nf, async () => {
     check(await sb.from("household_members").update({ display_name: nf.dname.value.trim() }).eq("user_id", S.user.id));
-    S.members = check(await sb.from("household_members").select("user_id, display_name")); toast("Nombre guardado"); }); });
+    S.members = check(await sb.from("household_members").select("user_id, display_name, home_layout")); toast("Nombre guardado"); }); });
   if (S.members.length < 2) $("#s-code").textContent = S.household.invite_code; else $("#s-code-wrap").hidden = true;
 
   // tema

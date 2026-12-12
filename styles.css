@@ -52,13 +52,13 @@ h2 { font-size: .72rem; font-weight: 600; text-transform: uppercase; letter-spac
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 
 /* ---- cristal ---- */
-main > section, .narrow, .note, dialog, #toast, .seg {
+main > section, .widgets > section, .narrow, .note, dialog, #toast, .seg {
   background: var(--glass);
   -webkit-backdrop-filter: blur(24px) saturate(180%); backdrop-filter: blur(24px) saturate(180%);
   border: 1px solid var(--glass-edge);
   box-shadow: var(--glass-shadow), inset 0 1px 0 rgba(255,255,255,.35), inset 0 -1px 0 rgba(255,255,255,.05);
 }
-main > section { margin-top: 14px; padding: 20px; border-radius: 26px; }
+main > section, .widgets > section { margin-top: 14px; padding: 20px; border-radius: 26px; }
 
 /* ---- formularios ---- */
 label { display: block; font-size: .75rem; color: var(--text-2); margin-bottom: 14px; flex: 1; min-width: 0; }
@@ -178,10 +178,10 @@ dialog::backdrop { background: rgba(37,42,52,.35); -webkit-backdrop-filter: blur
 
 /* Si el navegador no soporta desenfoque, paneles opacos legibles */
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-  main > section, .narrow, .note, dialog, #toast, .seg { background: var(--glass-strong); }
+  main > section, .widgets > section, .narrow, .note, dialog, #toast, .seg { background: var(--glass-strong); }
 }
 @media (prefers-reduced-transparency: reduce) {
-  main > section, .narrow, .note, dialog, #toast, .seg { background: var(--glass-strong); backdrop-filter: none; }
+  main > section, .widgets > section, .narrow, .note, dialog, #toast, .seg { background: var(--glass-strong); backdrop-filter: none; }
 }
 @media (max-width: 380px) { .kpis .num { font-size: 1rem; } .chart .r { grid-template-columns: 10px 7em 1fr auto; } }
 
@@ -377,3 +377,44 @@ label.check input[type=checkbox], label.check input[type=radio] { width: 18px; h
 .imp-preview .dot { width: 8px; height: 8px; border-radius: 50%; }
 .imp-preview .nm { color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .imp-preview b { font-variant-numeric: tabular-nums; }
+
+/* =================== widgets de inicio =================== */
+.top-actions { display: flex; gap: 16px; align-items: center; }
+.w-off { display: none !important; }
+.edit-bar { position: sticky; top: calc(8px + env(safe-area-inset-top)); z-index: 15; display: flex; gap: 12px; align-items: center; justify-content: space-between;
+  flex-wrap: wrap; margin-top: 14px; padding: 12px 14px; border-radius: 18px; font-size: .82rem; color: var(--text-2);
+  background: var(--glass-strong); border: 1px solid var(--accent); box-shadow: var(--glass-shadow);
+  -webkit-backdrop-filter: blur(24px) saturate(180%); backdrop-filter: blur(24px) saturate(180%); }
+.edit-actions { display: flex; gap: 14px; align-items: center; margin-left: auto; }
+/* en modo edición se ven todas las tarjetas, también las vacías y las ocultas */
+#widgets.editing > [data-widget][hidden] { display: block !important; }
+#widgets.editing > [data-widget] { outline: 1.5px dashed var(--line); outline-offset: -1.5px; transition: box-shadow .15s; }
+#widgets.editing > [data-widget].w-off-edit { opacity: .45; }
+#widgets.editing > [data-widget].w-off-edit > :not(.w-tools) { display: none; }
+#widgets.editing > .dragging { position: relative; z-index: 10; outline-color: var(--accent); box-shadow: 0 18px 50px rgba(0,0,0,.35); opacity: .96; }
+.w-tools { display: flex; align-items: center; gap: 6px; margin: -6px -6px 12px; padding-bottom: 10px; border-bottom: 1px solid var(--line); grid-column: 1 / -1; }
+.w-handle { touch-action: none; cursor: grab; width: 36px; height: 36px; border-radius: 10px; border: 0; font-size: 1.2rem; line-height: 1;
+  color: var(--text); background: var(--track); flex: none; }
+.dragging .w-handle { cursor: grabbing; background: var(--accent); color: var(--night); }
+.w-name { flex: 1; font-size: .85rem; font-weight: 600; color: var(--text); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.w-btn { font: inherit; font-size: .8rem; min-width: 34px; height: 32px; padding: 0 10px; border-radius: 10px; border: 1px solid var(--glass-edge);
+  background: var(--glass); color: var(--text); cursor: pointer; }
+.w-btn.eye { color: var(--text-2); }
+
+/* gráfico circular */
+.donut-wrap { display: flex; align-items: center; gap: 18px; }
+.donut-svg { width: 168px; height: 168px; flex: none; overflow: visible; }
+.donut-svg .seg { cursor: pointer; transition: stroke-width .15s, opacity .15s; outline: none; }
+.donut-svg .seg.on { stroke-width: 32px; }
+.donut-svg .seg.dim { opacity: .35; }
+.donut-svg .seg:focus-visible { stroke-width: 32px; }
+.donut-svg .d-val { fill: var(--text); font-size: 21px; font-weight: 650; font-family: inherit; font-variant-numeric: tabular-nums; }
+.donut-svg .d-lab { fill: var(--muted); font-size: 11px; font-family: inherit; }
+.donut-legend { list-style: none; margin: 0; padding: 0; flex: 1; min-width: 0; display: grid; gap: 4px; font-size: .84rem; }
+.donut-legend li { display: grid; grid-template-columns: 8px minmax(0, 1fr) auto auto; gap: 8px; align-items: center; padding: 4px 6px; margin: 0 -6px; border-radius: 8px; cursor: pointer; }
+.donut-legend li.on { background: var(--track); }
+.donut-legend .dot { width: 8px; height: 8px; border-radius: 50%; }
+.donut-legend .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.donut-legend .p { color: var(--muted); font-variant-numeric: tabular-nums; font-size: .78rem; }
+.donut-legend b { font-weight: 600; font-variant-numeric: tabular-nums; }
+@media (max-width: 420px) { .donut-svg { width: 136px; height: 136px; } .donut-wrap { gap: 12px; } .donut-legend { font-size: .8rem; } }
