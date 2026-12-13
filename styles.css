@@ -418,3 +418,6 @@ label.check input[type=checkbox], label.check input[type=radio] { width: 18px; h
 .donut-legend .p { color: var(--muted); font-variant-numeric: tabular-nums; font-size: .78rem; }
 .donut-legend b { font-weight: 600; font-variant-numeric: tabular-nums; }
 @media (max-width: 420px) { .donut-svg { width: 136px; height: 136px; } .donut-wrap { gap: 12px; } .donut-legend { font-size: .8rem; } }
+
+#repeat-time label { flex: 0 0 8.5em; }
+.time-hint { flex: 1; align-self: center; margin: 0 0 14px; font-size: .76rem; }

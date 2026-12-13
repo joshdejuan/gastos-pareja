@@ -134,6 +134,8 @@ function stepDate(startIso, freq, every, k) {
   const tm = m - 1 + months, ty = y + Math.floor(tm / 12), mm = ((tm % 12) + 12) % 12;
   return iso(new Date(ty, mm, Math.min(d, new Date(ty, mm + 1, 0).getDate())));
 }
+const hhmm = (t) => String(t || "").slice(0, 5);
+const nowHHMM = () => { const d = new Date(); return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
 const freqLabel = (f, n) => n === 1 ? `Cada ${UNIT[f][0]}` : `Cada ${n} ${UNIT[f][1]}`;
 
 // ---------- arranque y navegación ----------
@@ -442,7 +444,7 @@ async function refresh() {
     sb.rpc("month_totals", { p_end: from, p_months: 12 }),
     sb.rpc("category_totals", { p_from: iso(addMonths(S.month, -3)), p_to: from }),
     sameMonth(S.month, new Date())
-      ? sb.from("recurring").select("id, kind, category_id, amount_cents, description, frequency, interval_count, start_date, end_date, next_date, occurrences, active").eq("active", true)
+      ? sb.from("recurring").select("id, kind, category_id, amount_cents, description, frequency, interval_count, start_date, end_date, next_date, run_time, occurrences, active").eq("active", true)
       : Promise.resolve({ data: [], error: null }),
   ]);
   try {
@@ -487,7 +489,7 @@ function forecast(byCat, tIn) {
     for (let k = r.occurrences, n = 0; n < 40; k++, n++) {
       const d = stepDate(r.start_date, r.frequency, r.interval_count || 1, k);
       if (d >= endEx || (r.end_date && d > r.end_date)) break;
-      if (d > today) pend.push({ ...r, date: d });
+      if (d > today || (d === today && r.run_time && hhmm(r.run_time) > nowHHMM())) pend.push({ ...r, date: d });
     }
   }
   pend.sort((a, b) => a.date.localeCompare(b.date));
@@ -1013,6 +1015,7 @@ function updateRepeatUI() {
   const v = f.repeat.value;
   byId("repeat-custom").hidden = v !== "custom";
   byId("repeat-end").hidden = !v;
+  byId("repeat-time").hidden = !v;
   byId("receipt-field").hidden = !!v;
   byId("end-date-wrap").hidden = f.endmode.value !== "date";
   byId("end-count-wrap").hidden = f.endmode.value !== "count";
@@ -1027,10 +1030,10 @@ function updateRepeatUI() {
   if (spec.end) { let n = 0; while (n < 600 && stepDate(f.date.value, spec.freq, spec.every, n) <= spec.end) n++; times = ` · ${n} ${n === 1 ? "vez" : "veces"}, hasta el ${shortDate(spec.end)}`; }
   const amt = parseCents(f.amount.value);
   p.hidden = false;
-  p.textContent = `${freqLabel(spec.freq, spec.every)}${amt ? ` · ${fmt(amt)}` : ""}${times}. Próximas: ${next.join(", ")}${next.length === 4 && (!spec.end || stepDate(f.date.value, spec.freq, spec.every, 4) <= spec.end) ? "…" : ""}`;
+  p.textContent = `${freqLabel(spec.freq, spec.every)}${f.rtime.value ? ` a las ${f.rtime.value}` : ""}${amt ? ` · ${fmt(amt)}` : ""}${times}. Próximas: ${next.join(", ")}${next.length === 4 && (!spec.end || stepDate(f.date.value, spec.freq, spec.every, 4) <= spec.end) ? "…" : ""}`;
 }
 ["change", "input"].forEach((ev) => f.addEventListener(ev, (e) => {
-  if (["repeat", "every", "unit", "endmode", "enddate", "endcount", "date", "amount"].includes(e.target.name)) updateRepeatUI();
+  if (["repeat", "every", "unit", "endmode", "enddate", "endcount", "date", "amount", "rtime"].includes(e.target.name)) updateRepeatUI();
 }));
 
 function openTx(t = null) {
@@ -1087,7 +1090,7 @@ f.addEventListener("submit", (e) => {
       toast("Cambios guardados");
     } else if (spec) {
       check(await sb.from("recurring").insert({ ...row, paid_by: S.user.id, household_id: S.household.id, kind,
-        frequency: spec.freq, interval_count: spec.every, start_date: f.date.value, next_date: f.date.value, end_date: spec.end }));
+        frequency: spec.freq, interval_count: spec.every, start_date: f.date.value, next_date: f.date.value, end_date: spec.end, run_time: f.rtime.value || null }));
       check(await sb.rpc("run_recurring"));
       toast(`Guardado · ${freqLabel(spec.freq, spec.every).toLowerCase()}`);
     } else {
@@ -1535,7 +1538,7 @@ function renderCats() {
 async function renderRecurring() {
   const list = $("#rec-list"); if (!list) return;
   const { data: rows, error } = await sb.from("recurring")
-    .select("id, kind, category_id, amount_cents, description, frequency, interval_count, start_date, end_date, next_date, active, created_by, tag_ids").order("created_at");
+    .select("id, kind, category_id, amount_cents, description, frequency, interval_count, start_date, end_date, next_date, run_time, active, created_by, tag_ids").order("created_at");
   if (error) return toast(friendly(error));
   if (S.view !== "settings") return;
   if (!rows.length) { list.replaceChildren(el("li", { className: "empty", textContent: "No tenéis movimientos periódicos" })); return; }
@@ -1543,8 +1546,8 @@ async function renderRecurring() {
 }
 function recRow(r) {
   const finished = r.end_date && r.next_date > r.end_date;
-  const state = finished ? "finalizado" : !r.active ? "en pausa" : `próximo: ${shortDate(r.next_date)}`;
-  const info = [freqLabel(r.frequency, r.interval_count), catOf(r.category_id)?.name, state,
+  const state = finished ? "finalizado" : !r.active ? "en pausa" : `próximo: ${shortDate(r.next_date)}${r.run_time ? ` a las ${hhmm(r.run_time)}` : ""}`;
+  const info = [freqLabel(r.frequency, r.interval_count) + (r.run_time ? ` a las ${hhmm(r.run_time)}` : ""), catOf(r.category_id)?.name, state,
     r.end_date && !finished ? `hasta el ${shortDate(r.end_date)}` : null,
     `creado por ${r.created_by === S.user.id ? "ti" : nameOf(r.created_by)}`].filter(Boolean).join(" · ");
   const li = el("li", {},
@@ -1580,13 +1583,45 @@ function recEditRow(r) {
     el("i", { style: { background: col(g.color) } }), g.name)) : [el("span", { className: "hint", textContent: "No hay etiquetas" })]));
   drawChips();
   const past = el("input", { type: "checkbox" });
+  // frecuencia
+  const PRESETS = [["weekly:1", "Cada semana"], ["weekly:2", "Cada 2 semanas"], ["monthly:1", "Cada mes"], ["monthly:2", "Cada 2 meses"],
+    ["monthly:3", "Cada 3 meses (trimestral)"], ["monthly:6", "Cada 6 meses"], ["yearly:1", "Cada año"], ["custom", "Personalizada…"]];
+  const freq = el("select", { aria: { label: "Frecuencia" } }, ...PRESETS.map(([v, t]) => el("option", { value: v, textContent: t })));
+  const cur = `${r.frequency}:${r.interval_count || 1}`;
+  freq.value = PRESETS.some(([v]) => v === cur) ? cur : "custom";
+  const every = el("input", { type: "number", min: 1, max: 12, value: r.interval_count || 1, inputMode: "numeric", aria: { label: "Cada cuántos" } });
+  const unit = el("select", { aria: { label: "Unidad" } }, ...[["weekly", "semanas"], ["monthly", "meses"], ["yearly", "años"]].map(([v, t]) => el("option", { value: v, textContent: t })));
+  unit.value = r.frequency;
+  const customRow = el("div", { className: "row" }, el("label", {}, "Cada", every), el("label", {}, " ", unit));
+  customRow.hidden = freq.value !== "custom";
+  const next = el("input", { type: "date", value: r.next_date, required: true, aria: { label: "Próxima vez" } });
+  const time = el("input", { type: "time", value: hhmm(r.run_time), aria: { label: "Hora (opcional)" } });
+  const preview = el("p", { className: "preview" });
+  const spec = () => {
+    const [f0, n0] = freq.value === "custom" ? [unit.value, Math.min(Math.max(Math.round(Number(every.value) || 1), 1), 12)] : [freq.value.split(":")[0], Number(freq.value.split(":")[1])];
+    return { f: f0, n: n0 };
+  };
+  const drawPreview = () => {
+    customRow.hidden = freq.value !== "custom";
+    if (!next.value) { preview.textContent = "Elige la próxima fecha."; return; }
+    const { f, n } = spec();
+    const dates = [];
+    for (let k = 0; k < 4; k++) { const d = stepDate(next.value, f, n, k); if (end.value && d > end.value) break; dates.push(shortDate(d)); }
+    preview.textContent = `${freqLabel(f, n)}${time.value ? ` a las ${time.value}` : ""}. Próximas: ${dates.join(", ")}${dates.length === 4 ? "…" : ""}`;
+  };
+  [freq, every, unit, next, time, end].forEach((x) => x.addEventListener("input", drawPreview));
+  drawPreview();
   form.append(
     el("label", {}, "Concepto", desc),
     el("div", { className: "row" }, el("label", {}, "Importe (€)", amt), el("label", {}, "Categoría", cat)),
+    el("label", {}, "Frecuencia", freq),
+    customRow,
+    el("div", { className: "row" }, el("label", {}, "Próxima vez", next), el("label", {}, "Hora (opcional)", time)),
+    preview,
     el("label", {}, "Termina (opcional)", end),
     el("div", { className: "tags-field" }, el("span", { className: "flabel", textContent: "Etiquetas" }), chips),
     el("label", { className: "check" }, past, el("span", { textContent: "Aplicar también la categoría y las etiquetas a los movimientos ya creados de esta serie" })),
-    el("p", { className: "hint", textContent: "El importe y el concepto se aplican a los próximos movimientos; los ya creados conservan los suyos." }),
+    el("p", { className: "hint", textContent: "El importe, el concepto y la frecuencia se aplican a los próximos movimientos; los ya creados no cambian." }),
     el("div", { className: "dialog-actions" }, el("span", { className: "spacer" }),
       el("button", { type: "button", className: "btn", textContent: "Cancelar", onclick: () => renderRecurring() }),
       el("button", { className: "btn primary", textContent: "Guardar" })));
@@ -1595,13 +1630,22 @@ function recEditRow(r) {
     const c = parseCents(amt.value); if (!c) return toast("Importe no válido");
     busy(form, async () => {
       const tags = [...sel].filter(tagOf);
+      if (end.value && next.value && end.value < next.value) throw new Error("La fecha en que termina es anterior a la próxima vez");
       check(await sb.from("recurring").update({ description: desc.value.trim(), amount_cents: c, end_date: end.value || null, category_id: cat.value, tag_ids: tags }).eq("id", r.id));
+      // frecuencia, próxima fecha u hora cambiadas → se reprograma la serie (lo ya creado no cambia)
+      const { f, n: every2 } = spec();
+      let moved = null;
+      if (f !== r.frequency || every2 !== (r.interval_count || 1) || next.value !== r.next_date || (time.value || "") !== hhmm(r.run_time)) {
+        moved = check(await sb.rpc("reschedule_recurring", { p_id: r.id, p_next: next.value, p_frequency: f, p_every: every2, p_time: time.value || null }));
+        await sb.rpc("run_recurring");      // por si la nueva fecha y hora ya han llegado
+      }
       let n = 0;
       if (past.checked) {
         const { data, error } = await sb.from("transactions").update({ category_id: cat.value, tag_ids: tags }).eq("recurring_id", r.id).select("id");
         if (error) throw error; n = data.length;
       }
-      toast(past.checked ? `Serie actualizada y ${n} movimiento${n === 1 ? "" : "s"} ya creado${n === 1 ? "" : "s"}` : "Movimiento periódico actualizado");
+      toast((past.checked ? `Serie actualizada y ${n} movimiento${n === 1 ? "" : "s"} ya creado${n === 1 ? "" : "s"}` : "Movimiento periódico actualizado")
+        + (moved && moved !== next.value ? ` · ese día ya estaba apuntado, la próxima será el ${shortDate(moved)}` : ""));
       renderRecurring();
     });
   });

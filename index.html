@@ -333,6 +333,10 @@
           <label>Cada<input name="every" type="number" min="1" max="12" value="1" inputmode="numeric"></label>
           <label>&nbsp;<select name="unit"><option value="weekly">semanas</option><option value="monthly" selected>meses</option><option value="yearly">años</option></select></label>
         </div>
+        <div id="repeat-time" class="row" hidden>
+          <label>Hora (opcional)<input name="rtime" type="time"></label>
+          <span class="hint time-hint">Se apuntará a partir de esa hora. Si no pones ninguna, al empezar el día.</span>
+        </div>
         <div id="repeat-end" class="row" hidden>
           <label>Termina
             <select name="endmode"><option value="">Nunca</option><option value="date">En una fecha</option><option value="count">Tras varias veces</option></select>
