@@ -141,7 +141,14 @@
       </section>
 
       <section data-widget="list" data-title="Movimientos">
-        <h2 id="list-title">Movimientos</h2>
+        <div class="list-head">
+          <h2 id="list-title">Movimientos</h2>
+          <label class="mini-select">Mostrar
+            <select id="list-count" aria-label="Cuántos movimientos mostrar">
+              <option value="5">5</option><option value="10">10</option><option value="20">20</option><option value="0">todos</option>
+            </select>
+          </label>
+        </div>
         <div class="filters">
           <input id="q" type="search" placeholder="Buscar…" title="Busca en todos los meses" autocomplete="off" aria-label="Buscar movimientos">
           <select id="fcat" aria-label="Filtrar por categoría"><option value="">Todas</option></select>

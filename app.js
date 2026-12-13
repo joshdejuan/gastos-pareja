@@ -302,8 +302,11 @@ function showMain() {
   q.value = S.q;
   fillCatFilter();
   fc.value = S.fcat;
-  q.addEventListener("input", debounce(() => { S.q = q.value.trim(); runSearch(); }, 300));
-  fc.addEventListener("change", () => { S.fcat = fc.value; S.q || isTagFilter() ? runSearch() : renderList(); });
+  q.addEventListener("input", debounce(() => { S.q = q.value.trim(); S.listExpanded = false; runSearch(); }, 300));
+  const lc = $("#list-count");
+  lc.value = String(listCount());
+  lc.addEventListener("change", () => setListCount(Number(lc.value)));
+  fc.addEventListener("change", () => { S.fcat = fc.value; S.listExpanded = false; S.q || isTagFilter() ? runSearch() : renderList(); });
 
   offerPasskey();
   refresh();
@@ -370,8 +373,8 @@ async function exitEdit(save) {
     $("#edit-bar").hidden = true; $("#fab").hidden = false; $("#btn-edit-home").textContent = "Personalizar";
   }
   if (save && draft) {
-    const layout = { order: draft.order, hidden: [...draft.hidden] };
     const me = S.members.find((m) => m.user_id === S.user.id);
+    const layout = { ...(me.home_layout || {}), order: draft.order, hidden: [...draft.hidden] };
     const before = me.home_layout;
     me.home_layout = layout;
     applyLayout();
@@ -431,7 +434,7 @@ function startDrag(e, w, handle) {
   handle.addEventListener("pointermove", move); handle.addEventListener("pointerup", up); handle.addEventListener("pointercancel", up);
 }
 
-function moveMonth(n) { S.month = addMonths(S.month, n); refresh(); }
+function moveMonth(n) { S.month = addMonths(S.month, n); S.listExpanded = false; refresh(); }
 
 async function refresh() {
   if (S.view !== "main") return;
@@ -787,13 +790,39 @@ function txRow(t, withYear) {
         ...tags.map((g) => el("span", { className: "tagpill" }, el("i", { style: { background: col(g.color) } }), g.name)))),
     el("span", { className: t.kind === "income" ? "a in" : "a", textContent: (t.kind === "income" ? "+" : "−") + fmt(t.amount_cents) }));
 }
+// Cuántos movimientos enseña la tarjeta (se guarda por persona; 0 = todos)
+const listCount = () => { const n = S.members.find((m) => m.user_id === S.user.id)?.home_layout?.listCount; return Number.isInteger(n) ? n : 10; };
+async function setListCount(n) {
+  const me = S.members.find((m) => m.user_id === S.user.id);
+  const L = myLayout();
+  const layout = { ...(me.home_layout || {}), order: me.home_layout?.order || L.order, hidden: me.home_layout?.hidden || [...L.hidden], listCount: n };
+  const before = me.home_layout;
+  me.home_layout = layout; S.listExpanded = false;
+  S.q || isTagFilter() ? runSearch() : renderList();
+  const { error } = await sb.from("household_members").update({ home_layout: layout }).eq("user_id", S.user.id);
+  if (error) { me.home_layout = before; toast(friendly(error)); }
+}
 function renderRows(rows, emptyText, withYear) {
   const list = $("#m-list");
   if (!rows.length) { list.replaceChildren(el("li", { className: "empty", textContent: emptyText })); return; }
+  const n = listCount(), all = rows.length;
+  const limited = n > 0 && !S.listExpanded && all > n;
+  const shown = limited ? rows.slice(0, n) : rows;
   const out = []; let last = null;
-  for (const t of rows) {
+  for (const t of shown) {
     if (t.spent_on !== last) { last = t.spent_on; out.push(el("li", { className: "day", textContent: (withYear ? dayFmtY : dayFmt).format(parseDate(t.spent_on)) })); }
     out.push(txRow(t, withYear));
+  }
+  if (n > 0 && all > n) {
+    out.push(el("li", { className: "more" }, el("button", { type: "button", className: "btn small more-btn",
+      textContent: S.listExpanded ? "Ver menos" : `Ver todos (${all - n} más)`,
+      aria: { expanded: !!S.listExpanded },
+      onclick: () => {
+        const wasExpanded = S.listExpanded;
+        S.listExpanded = !S.listExpanded;
+        renderRows(rows, emptyText, withYear);
+        if (wasExpanded) $("[data-widget=list]").scrollIntoView({ behavior: "smooth", block: "start" });
+      } })));
   }
   list.replaceChildren(...out);
 }
