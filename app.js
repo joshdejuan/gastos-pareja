@@ -227,7 +227,7 @@ function stopRealtime() { if (rt) { sb.removeChannel(rt); rt = null; S.live = fa
 
 // ---------- login ----------
 function showAuth() {
-  S.view = "auth"; mount("tpl-auth");
+  S.view = "auth"; mount("tpl-auth"); setDock(S.view);
   const f = $("#auth-form");
   const creds = () => ({ email: f.email.value.trim(), password: f.password.value });
   f.addEventListener("submit", (e) => { e.preventDefault(); busy(f, async () => check(await sb.auth.signInWithPassword(creds()))); });
@@ -254,7 +254,7 @@ function showAuth() {
 
 // ---------- nueva contraseña ----------
 function showReset() {
-  S.view = "reset"; mount("tpl-reset");
+  S.view = "reset"; mount("tpl-reset"); setDock(S.view);
   hideTip(); if (byId("tx-dialog").open) byId("tx-dialog").close();
   history.replaceState(null, "", location.pathname);   // quita el token de la barra de direcciones
   const f = $("#reset-form");
@@ -272,7 +272,7 @@ function showReset() {
 
 // ---------- crear / unirse ----------
 function showOnboard() {
-  S.view = "onboard"; mount("tpl-onboard");
+  S.view = "onboard"; mount("tpl-onboard"); setDock(S.view);
   const cf = $("#create-form"), jf = $("#join-form");
   cf.addEventListener("submit", (e) => { e.preventDefault(); busy(cf, async () => {
     check(await sb.rpc("create_household", { p_name: cf.hname.value, p_display_name: cf.dname.value })); await route(); }); });
@@ -282,6 +282,33 @@ function showOnboard() {
 }
 
 // ---------- pantalla principal ----------
+// ---------- menú inferior: Inicio · Gráficos · Ajustes, con el botón + al lado ----------
+S.page = "home";
+const dock = byId("dock");
+function setDock(view) {
+  dock.hidden = !(view === "main" || view === "settings");
+  const cur = view === "settings" ? "settings" : S.page;
+  dock.querySelectorAll(".tab").forEach((b) => { const on = b.dataset.tab === cur; b.classList.toggle("on", on); b.setAttribute("aria-current", on ? "page" : "false"); });
+  const i = ["home", "charts", "settings"].indexOf(cur);
+  dock.querySelector(".tab-glow").style.transform = `translateX(${i * 100}%)`;
+}
+function goTab(tab) {
+  if (editingHome) exitEdit(true);
+  hideTip();
+  if (tab === "settings") { if (S.view !== "settings") showSettings(); }
+  else if (S.view !== "main" || S.page !== tab) { S.page = tab; showMain(); }
+  window.scrollTo({ top: 0, behavior: "instant" in window ? "instant" : "auto" });
+}
+dock.querySelectorAll(".tab").forEach((b) => b.addEventListener("click", () => goTab(b.dataset.tab)));
+byId("fab").addEventListener("click", () => openTx());
+// Desde un gráfico: ver los movimientos de una categoría en Inicio
+function showCategoryMovements(id) {
+  S.fcat = id; S.listExpanded = false;
+  const scroll = () => setTimeout(() => $("#m-list")?.scrollIntoView({ behavior: "smooth", block: "start" }), 350);
+  if (S.page !== "home" || S.view !== "main") { S.page = "home"; showMain(); setDock("main"); scroll(); return; }
+  $("#fcat").value = id; renderList(); scroll();
+}
+
 function showMain() {
   S.view = "main"; mount("tpl-main");
   editingHome = false; draft = null;
@@ -290,8 +317,10 @@ function showMain() {
   if (S.members.length < 2) { $("#invite-banner").hidden = false; $("#invite-code").textContent = S.household.invite_code; }
   $("#m-prev").addEventListener("click", () => moveMonth(-1));
   $("#m-next").addEventListener("click", () => moveMonth(1));
-  $("#btn-settings").addEventListener("click", () => { exitEdit(false); showSettings(); });
-  $("#fab").addEventListener("click", () => openTx());
+  const charts = S.page === "charts";
+  app.querySelector(".month").before(el("h1", { className: "page-title", textContent: charts ? "Gráficos" : "Inicio", hidden: !charts }));
+  if (charts) { $("#invite-banner").remove(); $("#passkey-banner").remove(); }
+  setDock("main");
   applyLayout();
   $("#btn-edit-home").addEventListener("click", () => editingHome ? exitEdit(true) : enterEdit());
   $("#edit-done").addEventListener("click", () => exitEdit(true));
@@ -330,6 +359,7 @@ function fillCatFilter() {
 }
 // ---------- widgets de la pantalla de inicio: orden y visibilidad por persona ----------
 const WIDGETS = ["alerts", "kpis", "donut", "forecast", "budgets", "bars", "trend", "list"];
+const onPage = (w) => (w.dataset.page || "home") === S.page;
 let editingHome = false, draft = null;
 function myLayout() {
   const l = S.members.find((m) => m.user_id === S.user.id)?.home_layout || {};
@@ -349,14 +379,14 @@ function applyLayout() {
   const box = wbox(); if (!box) return;
   const L = myLayout();
   L.order.forEach((id) => box.append(widgetEl(id)));
-  box.querySelectorAll("[data-widget]").forEach((w) => w.classList.toggle("w-off", L.hidden.has(w.dataset.widget)));
+  box.querySelectorAll("[data-widget]").forEach((w) => { w.classList.toggle("w-off", L.hidden.has(w.dataset.widget)); w.classList.toggle("w-other", !onPage(w)); });
 }
 function reorderDom() { draft.order.forEach((id) => wbox().append(widgetEl(id))); }
 function enterEdit() {
   const L = myLayout();
   draft = { order: [...L.order], hidden: new Set(L.hidden) };
   editingHome = true;
-  wbox().classList.add("editing"); $("#edit-bar").hidden = false; $("#fab").hidden = true;
+  wbox().classList.add("editing"); $("#edit-bar").hidden = false; dock.hidden = true;
   $("#btn-edit-home").textContent = "Listo";
   hideTip();
   decorate();
@@ -370,7 +400,7 @@ async function exitEdit(save) {
     box.classList.remove("editing");
     box.querySelectorAll(".w-tools").forEach((t) => t.remove());
     box.querySelectorAll("[data-widget]").forEach((w) => w.classList.remove("w-off-edit", "dragging"));
-    $("#edit-bar").hidden = true; $("#fab").hidden = false; $("#btn-edit-home").textContent = "Personalizar";
+    $("#edit-bar").hidden = true; dock.hidden = false; $("#btn-edit-home").textContent = "Personalizar";
   }
   if (save && draft) {
     const me = S.members.find((m) => m.user_id === S.user.id);
@@ -388,6 +418,7 @@ function decorate() {
   const box = wbox();
   box.querySelectorAll("[data-widget]").forEach((w) => {
     w.querySelector(".w-tools")?.remove();
+    if (!onPage(w)) return;
     const id = w.dataset.widget, title = w.dataset.title, off = draft.hidden.has(id);
     w.classList.remove("w-off"); w.classList.toggle("w-off-edit", off);
     const handle = el("button", { type: "button", className: "w-handle", textContent: "⠿", title: "Arrastrar", aria: { label: `Mover ${title}` } });
@@ -403,7 +434,9 @@ function decorate() {
   });
 }
 function moveW(id, d) {
-  const i = draft.order.indexOf(id), j = i + d;
+  const i = draft.order.indexOf(id);
+  let j = i + d;
+  while (j >= 0 && j < draft.order.length && !onPage(widgetEl(draft.order[j]))) j += d;   // salta las tarjetas de otra página
   if (j < 0 || j >= draft.order.length) return;
   [draft.order[i], draft.order[j]] = [draft.order[j], draft.order[i]];
   reorderDom();
@@ -419,7 +452,8 @@ function startDrag(e, w, handle) {
   const move = (ev) => {
     const y = ev.clientY;
     if (y < 70) window.scrollBy(0, -14); else if (y > innerHeight - 70) window.scrollBy(0, 14);
-    const next = w.nextElementSibling, prev = w.previousElementSibling;
+    const sib = (x, dir) => { do { x = dir > 0 ? x.nextElementSibling : x.previousElementSibling; } while (x && !onPage(x)); return x; };
+    const next = sib(w, 1), prev = sib(w, -1);
     const before = w.offsetTop;
     if (next && y > next.getBoundingClientRect().top + next.offsetHeight / 2) box.insertBefore(next, w);
     else if (prev && y < prev.getBoundingClientRect().top + prev.offsetHeight / 2) box.insertBefore(w, prev);
@@ -633,7 +667,7 @@ function renderChart(byCat, total) {
   const stack = el("div", { className: "stack", role: "img", aria: { label: "Reparto del gasto: " + rows.map(tip).join(", ") } },
     ...rows.map((r) => el("span", { title: tip(r), style: { flex: `${r.v} 0 0`, background: col(r.c.color) } })));
   box.replaceChildren(stack, ...rows.map((r) =>
-    el("div", { className: "r", title: `${tip(r)} · toca para ver sus movimientos`, onclick: () => { S.fcat = r.id; $("#fcat").value = r.id; renderList(); $("#m-list").scrollIntoView({ behavior: "smooth", block: "start" }); } },
+    el("div", { className: "r", title: `${tip(r)} · toca para ver sus movimientos`, onclick: () => showCategoryMovements(r.id) },
       el("span", { className: "dot", style: { background: col(r.c.color) } }),
       el("span", { className: "nm", textContent: r.c.name }),
       el("span", { className: "tr" }, el("span", { className: "fl", style: { display: "block", width: `${(r.v / max) * 100}%`, background: col(r.c.color) } })),
@@ -669,8 +703,7 @@ function renderDonut(byCat, total) {
   };
   const filterBy = (r) => {
     if (r.id === "__otras") return;
-    S.fcat = r.id; $("#fcat").value = r.id; renderList();
-    $("#m-list").scrollIntoView({ behavior: "smooth", block: "start" });
+    showCategoryMovements(r.id);
   };
   for (const r of rows) {
     const frac = r.v / total, len = Math.max(frac * C - gap, 0.6);
@@ -1295,8 +1328,7 @@ async function registerPasskey() {
 
 // ---------- ajustes ----------
 function showSettings() {
-  S.view = "settings"; mount("tpl-settings");
-  $("#btn-back").addEventListener("click", () => { S.view = "main"; showMain(); });
+  S.view = "settings"; mount("tpl-settings"); setDock("settings");
   $("#btn-logout").addEventListener("click", () => { S.view = "main"; sb.auth.signOut(); });
   $("#btn-csv").addEventListener("click", exportCsv);
   const catBtns = app.querySelectorAll(".seg button[data-kind]");

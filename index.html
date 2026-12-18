@@ -77,7 +77,6 @@
       <span class="eyebrow"><span id="h-name"></span> <span id="live" class="live" hidden title="Los cambios de tu pareja aparecen al instante">en directo</span></span>
       <span class="top-actions">
         <button id="btn-edit-home" class="link" title="Reordenar y ocultar las tarjetas">Personalizar</button>
-        <button id="btn-settings" class="link">Ajustes</button>
       </span>
     </header>
 
@@ -101,46 +100,46 @@
     </div>
 
     <div id="widgets" class="widgets">
-      <section data-widget="alerts" data-title="Avisos" id="alerts-sec" class="alerts-sec" hidden aria-live="polite">
+      <section data-widget="alerts" data-page="home" data-title="Avisos" id="alerts-sec" class="alerts-sec" hidden aria-live="polite">
         <h2>Avisos</h2>
         <ul id="alerts" class="alerts"></ul>
       </section>
 
-      <section data-widget="kpis" data-title="Resumen del mes" class="kpis">
+      <section data-widget="kpis" data-page="home" data-title="Resumen del mes" class="kpis">
         <div><span class="label">Ingresos</span><span id="k-in" class="num"></span></div>
         <div><span class="label">Gastos</span><span id="k-out" class="num"></span></div>
         <div><span class="label">Ahorro</span><span id="k-net" class="num"></span></div>
       </section>
 
-      <section data-widget="donut" data-title="Gráfico circular">
+      <section data-widget="donut" data-page="charts" data-title="Gráfico circular">
         <h2>Gastos del mes</h2>
         <div id="donut" class="donut"></div>
       </section>
 
-      <section data-widget="forecast" data-title="Previsión de fin de mes" id="fc-sec" hidden>
+      <section data-widget="forecast" data-page="home" data-title="Previsión de fin de mes" id="fc-sec" hidden>
         <h2>Previsión de fin de mes</h2>
         <div id="fc"></div>
       </section>
 
-      <section data-widget="budgets" data-title="Presupuestos" id="budget-sec" hidden>
+      <section data-widget="budgets" data-page="home" data-title="Presupuestos" id="budget-sec" hidden>
         <h2>Presupuestos</h2>
         <div id="budgets" class="budgets"></div>
         <p id="budget-total" class="hint"></p>
       </section>
 
-      <section data-widget="bars" data-title="Gastos por categoría (barras)">
+      <section data-widget="bars" data-page="charts" data-title="Gastos por categoría (barras)">
         <h2>Gastos por categoría</h2>
         <div id="chart" class="chart"></div>
       </section>
 
-      <section data-widget="trend" data-title="Evolución 12 meses">
+      <section data-widget="trend" data-page="charts" data-title="Evolución 12 meses">
         <h2>Evolución · 12 meses</h2>
         <div class="legend"><span><i class="sw in"></i>Ingresos</span><span><i class="sw out"></i>Gastos</span></div>
         <div id="trend" class="trend"></div>
         <ul id="insights" class="insights"></ul>
       </section>
 
-      <section data-widget="list" data-title="Movimientos">
+      <section data-widget="list" data-page="home" data-title="Movimientos">
         <div class="list-head">
           <h2 id="list-title">Movimientos</h2>
           <label class="mini-select">Mostrar
@@ -157,14 +156,12 @@
       </section>
     </div>
 
-    <button id="fab" class="fab" aria-label="Añadir movimiento">+</button>
   </template>
 
   <!-- ===== Ajustes ===== -->
   <template id="tpl-settings">
     <header class="top">
-      <button id="btn-back" class="link">‹ Volver</button>
-      <span class="eyebrow">Ajustes</span>
+      <h1 class="page-title">Ajustes</h1>
     </header>
 
     <section>
@@ -410,6 +407,23 @@
   </dialog>
 
   <div id="tip" class="tip" role="tooltip" hidden></div>
+  <!-- ===== Menú inferior (todas las páginas) ===== -->
+  <div id="dock" class="dock" hidden>
+    <nav class="tabbar" aria-label="Menú principal">
+      <span class="tab-glow" aria-hidden="true"></span>
+      <button class="tab" data-tab="home" aria-label="Inicio">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 10.6 12 3.8l8.5 6.8V20a1 1 0 0 1-1 1h-5v-6h-5v6h-5a1 1 0 0 1-1-1z"/></svg><span>Inicio</span>
+      </button>
+      <button class="tab" data-tab="charts" aria-label="Gráficos">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 3.1A9 9 0 1 0 20.9 13H11z"/><path d="M13.5 2.6v8h8a8.5 8.5 0 0 0-8-8z"/></svg><span>Gráficos</span>
+      </button>
+      <button class="tab" data-tab="settings" aria-label="Ajustes">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8.6a3.4 3.4 0 1 0 0 6.8 3.4 3.4 0 0 0 0-6.8zm8.4 4.6-.1-2.4 2-1.6-2-3.4-2.4.9a8 8 0 0 0-2.1-1.2L15.4 3h-3.9l-.4 2.5A8 8 0 0 0 9 6.7l-2.4-.9-2 3.4 2 1.6a8 8 0 0 0 0 2.4l-2 1.6 2 3.4 2.4-.9a8 8 0 0 0 2.1 1.2l.4 2.5h3.9l.4-2.5a8 8 0 0 0 2.1-1.2l2.4.9 2-3.4z"/></svg><span>Ajustes</span>
+      </button>
+    </nav>
+    <button id="fab" class="fab" aria-label="Añadir movimiento">+</button>
+  </div>
+
   <div id="toast" role="status" aria-live="polite" hidden></div>
   <script type="module" src="app.js"></script>
 </body>
