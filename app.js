@@ -1,4 +1,5 @@
-import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.2/+esm";
+// Librería de Supabase alojada dentro de la propia app (vendor/supabase), sin depender de servidores externos
+const { createClient } = window.supabase;
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from "./config.js";
 import { parseOrderText, distribute, suggestCategory, pdfToText } from "./pedido.js";
 

@@ -1,6 +1,6 @@
 // Service worker: cachea solo los archivos de la app (nunca los datos de Supabase)
-const CACHE = "gastos-v19";
-const SHELL = ["./", "index.html", "styles.css", "theme.js", "app.js", "pedido.js", "config.js", "manifest.webmanifest",
+const CACHE = "gastos-v20";
+const SHELL = ["./", "index.html", "styles.css", "theme.js", "app.js", "pedido.js", "vendor/supabase/supabase.js", "config.js", "manifest.webmanifest",
   "icons/icon.svg", "icons/icon-192.png", "icons/icon-512.png"];
 
 self.addEventListener("install", (e) => {

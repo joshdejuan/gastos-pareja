@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta http-equiv="Content-Security-Policy"
-        content="default-src 'self'; script-src 'self' https://cdn.jsdelivr.net; connect-src 'self' https://*.supabase.co wss://*.supabase.co https://cdn.jsdelivr.net; style-src 'self'; img-src 'self' data: blob: https://*.supabase.co; manifest-src 'self'; base-uri 'none'; form-action 'none'">
+        content="default-src 'self'; script-src 'self'; connect-src 'self' https://*.supabase.co wss://*.supabase.co; style-src 'self'; img-src 'self' data: blob: https://*.supabase.co; manifest-src 'self'; base-uri 'none'; form-action 'none'">
   <meta name="referrer" content="no-referrer">
   <meta name="theme-color" id="tc-light" content="#eaeaea" media="(prefers-color-scheme: light)">
   <meta name="theme-color" id="tc-dark" content="#252a34" media="(prefers-color-scheme: dark)">
@@ -425,6 +425,7 @@
   </div>
 
   <div id="toast" role="status" aria-live="polite" hidden></div>
+  <script src="vendor/supabase/supabase.js"></script>
   <script type="module" src="app.js"></script>
 </body>
 </html>
