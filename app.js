@@ -2,6 +2,7 @@
 const { createClient } = window.supabase;
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from "./config.js";
 import { parseOrderText, distribute, suggestCategory, pdfToText } from "./pedido.js";
+import { setSelectDecorator, enhanceSelects } from "./select.js";
 
 // Se lee la dirección ANTES de crear el cliente, porque supabase-js limpia el enlace al procesarlo
 const URLH = new URLSearchParams(location.hash.slice(1)), URLQ = new URLSearchParams(location.search);
@@ -94,6 +95,16 @@ function toast(msg) {
 const nameOf = (uid) => S.members.find((m) => m.user_id === uid)?.display_name ?? "—";
 const catOf = (id) => S.categories.find((c) => c.id === id);
 const tagOf = (id) => S.tags.find((t) => t.id === id);
+// Punto de color en los desplegables de categorías y etiquetas
+setSelectDecorator((sel, o) => {
+  try {
+    const v = o.value || "";
+    const c = catOf(v); if (c) return col(c.color);
+    if (v.startsWith("tag:")) { const g = tagOf(v.slice(4)); if (g) return col(g.color); }
+  } catch {}
+  return null;
+});
+enhanceSelects();
 const norm = (x) => String(x || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/\s+/g, " ").trim();
 const isTagFilter = () => S.fcat.startsWith("tag:");
 const sameMonth = (a, b) => a.getMonth() === b.getMonth() && a.getFullYear() === b.getFullYear();
